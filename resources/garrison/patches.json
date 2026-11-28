@@ -122,6 +122,12 @@
       "replace": "if(Ue(C,/登录认证已失效|请重新登录/)){H(\"检测到登录认证已失效（被其他设备挤下线）：等待约 30 分钟后自动重新登录\");for(let _ad=0;_ad<360&&!p.aborted;_ad++)await Ke(5e3);if(p.aborted)break;let _af=null;try{_af=await qe()}catch(_ae){_af=null}let _ak=0;for(let _ai=0;_ai<180&&!p.aborted;_ai++){try{if(_af&&Ue(_af,/登录认证已失效|请重新登录/)){await st(1280,982,2500);_ak=1;_af=await qe()}const _aw=_af?Ue(_af,/开始[唤喚]醒/):null;if(_aw){await st(...Ou(_aw),3e3);_ak=2;break}}catch(_ae){}await Ke(1000);try{_af=await qe()}catch(_ae){_af=null}}H(_ak===2?\"已点击开始唤醒，等待返回游戏主页\":_ak===1?\"已点掉线确认，未读到开始唤醒，继续等待画面恢复\":\"未读到登录失效确认按钮，继续等待画面恢复\");await Ke(8e3);continue}if(Ue(C,/开始[唤喚]醒/)||(Ue(C,/账号管理/)&&Ue(C,/查看公告|扫码登录/)&&Ue(C,/ID:|Ver:/))){const _tw=Ue(C,/开始[唤喚]醒/);H(\"游戏停在标题页：点击开始唤醒\");await st(...(_tw?Ou(_tw):[1281,1016]),3e3);await Ke(6e3);continue}if(Ue(C,/今日配给/)){await st(960,960,1.5e3);continue}if(Ue(C,/签到"
     },
     {
+      "id": "reconnect-wait-v1111",
+      "why": "2026-11-29 03:32 5937/4186 两个号「第 13/10 回合开战连续三次未生效」后中止，失败现场 OCR 里都读到「等待重新连接中」（游戏和服务器断开，点准备就绪没有任何反应）。核心不认这句话，把断线当成按钮失效，点三次就重启一次再点三次，最后整号停止，而游戏其实几十秒后自己重连回来了。新增分支：识别到重新连接横幅就等（5 秒一查，最多 10 分钟一段），横幅消失后回到主循环继续；期间不消耗开战次数。若断线最终变成「登录认证已失效」弹窗，下一轮会走 auth-expired 规则。",
+      "find": "if(Ue(C,/数据已更新|即将进行同步/)){await st(960,738,3e3),H(\"\\u6E38\\u620F\\u6570\\u636E\\u540C\\u6B65\\uFF0C\\u786E\\u8BA4\\u540E\\u7EE7\\u7EED\");continue}",
+      "replace": "if(Ue(C,/等待重新连接中|正在重新连接|重新连接中|网络连接中断|连接已断开|无法连接服务器/)){H(\"游戏与服务器断开（等待重新连接中）：等画面恢复后再继续\");let _rc=C;for(let _rw=0;_rw<120&&!p.aborted;_rw++){await Ke(5e3);try{_rc=await qe()}catch(_re){continue}if(!Ue(_rc,/等待重新连接中|正在重新连接|重新连接中|网络连接中断|连接已断开/))break}if(p.aborted)break;continue}if(Ue(C,/数据已更新|即将进行同步/)){await st(960,738,3000),H(\"\\u6E38\\u620F\\u6570\\u636E\\u540C\\u6B65\\uFF0C\\u786E\\u8BA4\\u540E\\u7EE7\\u7EED\");continue}"
+    },
+    {
       "id": "home-to-garrison-v1111",
       "why": "游戏热更新/重登会把客户端踢回游戏主页。1.1.11 原文在主页直接点 (1750,215)（实为右上角「终端」入口），点进终端页后就没下文了；新活动开后终端页卡片流水变动，写死坐标点不到卫戍协议。改为：在主页点「终端」（OCR 文字框，没读到回退 1750,215），等待后在终端页按 OCR 「卫[戍戌]协[议議]」最靠左的文字框点卡片（容忍 戍/戌、议/議 误读）（避开右侧待办列表），读不到才按当前首卡中心 (1459,404) 备用。仍保留累计 9 次中止保护，成功进卫戍协议后归零。",
       "find": "if(Ue(C,/^终端$/)&&Ue(C,/理智/)){H(\"\\u56DE\\u5230\\u6E38\\u620F\\u4E3B\\u9875\\uFF0C\\u4ECE\\u53F3\\u4E0A\\u89D2 Banner \\u8FDB\\u5165\\u536B\\u620D\\u534F\\u8BAE\"),await st(1750,215,4e3);continue}",
@@ -168,6 +174,18 @@
       "why": "伺夜的狼群这类伴随召唤物会出现在求解器的 placements 里，主部署计划 dt 把它当可移动单位：拖到目标格后核对时调用 setUnitName(\"狼群\")，名字不在棋库 → 抛「未知干员 狼群」直接中止任务（12:04 那次就是拖放完成后在 deploy 核对时炸的）。召唤物本来由 Ju/deploy.summons 单独处理，这里把 auxiliary 单位从主部署计划里剔除，既不拖也不核对，留在备战区。",
       "find": "dt=$t.map(He=>({...He,unit:Vt.find(We=>We.key===He.from)})),",
       "replace": "dt=$t.map(He=>({...He,unit:Vt.find(We=>We.key===He.from)})).filter(He=>!He.unit?.auxiliary),"
+    },
+    {
+      "id": "aux-skip-primary-plan-v1111",
+      "why": "「未知干员 全自动造型仪」（9731，2026-11-29 02:32，回合 13 部署第一拖后核对时中止）：上一版 aux-skip-deploy-plan-v1111 只过滤了「整备区已满无法换人」重排分支的 dt，主部署计划的 dt（dt=$t.map(q=>...)）没过滤，召唤物仍然会进计划 → 拖上去后 setUnitName 名字不在棋库 → 抛错中止。这里同样按 unit.auxiliary 过滤主计划。",
+      "find": "dt=$t.map(q=>({...q,unit:Vt.find(ke=>ke.key===q.from)}));",
+      "replace": "dt=$t.map(q=>({...q,unit:Vt.find(ke=>ke.key===q.from)})).filter(q=>!q.unit?.auxiliary);"
+    },
+    {
+      "id": "summon-name-tolerance-v1111",
+      "why": "兜底：setUnitName 遇到名字不在干员表时直接抛「未知干员」中止整个任务，但已被识别成召唤物/装置（auxiliary/item）的格子本来就不该参与名称核对。改为：这种情况只记一行 [fix] 日志、写入名字后返回，不再抛错；普通干员格上出现不认识的名字仍然照旧抛错（保留 OCR 误读的保护）。",
+      "find": "X&&!F.has(Ct(X)))throw new Error(`\\u672A\\u77E5\\u5E72\\u5458 ${X}`);",
+      "replace": "X&&!F.has(Ct(X))){if(pe.auxiliary||pe.item){console.error(`[fix] ${_||\"?\"} 召唤物 ${X} 不在干员表，跳过名称核对`),pe.name=X;return pe}throw new Error(`\\u672A\\u77E5\\u5E72\\u5458 ${X}`)}"
     }
   ]
 }
