@@ -8968,6 +8968,8 @@ def main():
                 lambda: check_garrison_stat(tmp))
         r.check('B88 干员练度 + 账号头像设置（快照直读 / 图标零打包 / 非法值回默认）',
                 lambda: check_training(tmp))
+        r.check('B89 多账号排程/一键长草也要过环境闸（模拟器没开先替你开）',
+                lambda: check_plan_env_gate(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -8979,6 +8981,80 @@ def main():
         return 1
     print('结果：全部通过')
     return 0
+
+
+def check_plan_env_gate(tmp):
+    """B89 多账号排程 / 一键长草也要过环境闸（模拟器没开就替用户开）
+
+    2026-11-29 用户报「之前他都会帮我开模拟器，现在不会了」。原因不是闸坏了：
+    ``skills.run_skill`` 起任务前有 :mod:`envcheck` 这层闸，而「一键长草」和
+    多账号排程走的是另一条链（``run_plan`` → ``_run_group`` → ``run_core``），
+    原样直连 adb，模拟器没开就只报一句「连不上模拟器 emulator-5556」。
+
+    这里钉三件事：闸拦下时**一次 run_core 都不许调**（否则还是等两小时超时）、
+    同一台设备只查一次（别给每个号重复问 adb）、闸自己崩了不许把任务堵死。
+    """
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from unittest import mock
+    from core import envcheck, maaplan
+
+    rows = [{'name': 'A号', 'file': 'a.json', 'accountName': 'aaa',
+             'profile': 'moren'},
+            {'name': 'B号', 'file': 'b.json', 'accountName': 'bbb',
+             'profile': 'moren'}]
+    group = {'dir': 'D:/maa', 'address': 'emulator-5556', 'rows': rows}
+    calls = {'core': 0, 'ensure': 0}
+    logs = []
+
+    def fake_core(spec, tid=None, timeout=None):
+        calls['core'] += 1
+        return {'ok': True, 'tasks': []}
+
+    with mock.patch.object(maaplan, 'run_core', fake_core), \
+            mock.patch.object(maaplan, 'prepare_copilot', lambda *a, **k: []), \
+            mock.patch.object(maaplan.maa, 'running_in', lambda d: False):
+
+        # 1) 模拟器没开、也启动不了：拦住，别去连 adb
+        def bad_ensure(log=None, **k):
+            calls['ensure'] += 1
+            return False, '指定的模拟器「emulator-5556」没在线'
+        with mock.patch.object(envcheck, 'ensure', bad_ensure):
+            out = maaplan._run_group(group, {'maaDir': 'D:/maa'}, None,
+                                     logs.append)
+        assert calls['core'] == 0, '闸没拦住，还是去连 adb 了'
+        assert calls['ensure'] == 1, '同一台设备查了 %d 次' % calls['ensure']
+        assert len(out) == 2 and all(not o['ok'] for o in out), out
+        assert all('环境没准备好' in o['error'] for o in out), out
+        assert any('没准备好' in l for l in logs), logs
+
+        # 2) 替用户启动起来了：照常跑，第二个号不再重复查 adb
+        calls.update(core=0, ensure=0)
+        logs.clear()
+
+        def good_ensure(log=None, **k):
+            calls['ensure'] += 1
+            return True, 'adb 正常'
+        with mock.patch.object(envcheck, 'ensure', good_ensure):
+            out = maaplan._run_group(group, {'maaDir': 'D:/maa'}, None,
+                                     logs.append)
+        assert calls['core'] == 2 and calls['ensure'] == 1, calls
+        assert all(o['ok'] for o in out), out
+
+        # 3) 闸自己崩了：放行，交给 run_core 报真因
+        calls.update(core=0, ensure=0)
+        logs.clear()
+
+        def boom(*a, **k):
+            raise RuntimeError('配置读崩了')
+        with mock.patch.object(envcheck, 'ensure', boom):
+            maaplan._run_group(group, {'maaDir': 'D:/maa'}, None, logs.append)
+        assert calls['core'] == 2, '闸崩了却把任务堵死了'
+        assert any('环境检查没做成' in l for l in logs), logs
+
+    # 4) 闸要按「这台设备」查：地址原样传下去，别退成档案里的那台
+    src = open(os.path.join(REPO, 'backend', 'core', 'maaplan.py'),
+               encoding='utf-8').read()
+    assert 'address=(g.get(\'address\') or None)' in src, '环境闸没按组地址查'
 
 
 def check_emulator_group(tmp):
@@ -9623,13 +9699,19 @@ def check_daily_longgrass(tmp):
         # ⑤2 逐号 spec：任务清单 / 关卡 / 参数 / 档案 / 客户端类型都不能共用一份
         seen = []
         orig_core, orig_running = maaplan.run_core, maa.running_in
+        from core import envcheck
+        orig_ensure = envcheck.ensure
         try:
             maaplan.run_core = lambda spec, tid=None: seen.append(dict(spec)) or {'ok': True}
             maa.running_in = lambda d: None
+            # 这一步验的是「逐号 spec 别共用一份」；环境闸会连真 adb，这里
+            # 放行（闸本身由 B89 单独盯，别在这儿重复验）
+            envcheck.ensure = lambda *a, **k: (True, '')
             maaplan.run_plan(p1['rows'], {'tasks': list(daily.ORDER),
                                           'maaDir': tmp}, None)
         finally:
             maaplan.run_core, maa.running_in = orig_core, orig_running
+            envcheck.ensure = orig_ensure
         assert len(seen) == 2, seen
         a0, a1 = seen
         assert a0['tasks'] == keys and a0['stages'] == ['OS-8'], a0
@@ -10085,7 +10167,7 @@ def check_garrison_stat(tmp):
                  'skillId': 'sk1'},
                 None,                       # 列表里夹 null 是见过的
             ],
-            'gameStartTs': 500, 'gameEndTs': 900,
+            'gameStartTs': 500, 'gameEndTs': 900, 'mode': '规程等级13',
             'modeDifficulty': 'FAST', 'modeType': 'SINGLE', 'passRound': 7}
     raw = {'gameUserInfo': {'name': '测试博士', 'level': 120,
                             'avatar': {'url': 'https://web.hycdn.cn/av.png'}},
@@ -10151,12 +10233,17 @@ def check_garrison_stat(tmp):
     # 单场基础字段
     r = d['records'][0]
     assert (r['id'], r['success'], r['dur']) == ('r1', True, 2940), (r['id'], r['success'], r['dur'])
-    assert r['modeCn'] == '深潜模拟' and r['modeTypeCn'] == '多人'
+    assert r['modeCn'] == '终极模拟 · 联合模拟' and r['modeTypeCn'] == '联合模拟'
+    # 官方 mode 优先于代号表：独立模拟的 mode 是「规程等级 N」，
+    # 以前被代号表盖成「趣味模拟」，游戏里根本没有这个叫法
+    assert d['records'][1]['modeCn'] == '独立模拟 · 规程等级13', d['records'][1]['modeCn']
 
     # 4) 界面结构：两个 tab + 战绩面板 + 详情抽屉
     assert 'data-garview="quick"' in html and 'data-garview="stat"' in html, '卫戍协议没分 tab'
     assert 'id="gar-pane-quick"' in html and 'id="gar-pane-stat"' in html
     assert 'id="gs-root"' in html, '战绩面板没挂载点'
+    assert 'id="btn-gs-refresh"' in html, '战绩视图缺刷新按钮（空态文案还让人点它）'
+    assert 'btn-gs-refresh' in js and 'gsEnsure(true)' in js, '刷新按钮没绑强制拉取'
     assert 'gs-dt-opers' in js, '详情里的干员卡漏了网格容器（会一张撑满一行）'
     assert 'function gsOpenDetail(' in js and 'class="gs-drawer"' in js
     assert 'GS_GOLDEN' in js, '精锐标记没用内联 SVG（会多一张图）'
@@ -10213,6 +10300,12 @@ def check_training(tmp):
     - **干员练度表**：纯读账号快照的 chars 段，不发网络请求（MAA 导入的号也能
       看）；技能/模组图标按官方 CDN 拼地址，安装包零增长；「证章」
       （``uniequip_001_*``）不进模组列——CDN 没图、恒 1 级，摆出来只是灰块。
+    - **公共技能的等级后缀**（2026-11-29 补）：快照给的是被剥掉后缀的裸 id
+      （``skcom_heal_up``），CDN 上只有 ``skcom_heal_up[1]/[2]/[3].png``，
+      必须用资源包 ``chars[].skills`` 补正，否则整格空着。
+    - **精英化 / 专精图标**（2026-11-29 换 PRTS 那套）：三档剑形是本地素材
+      （``frontend/img/elite-0/1/2.png``，mask 上色、随包走），专精是内联 SVG
+      三圆花；``.tr-tier`` 必须压过头像 ``img`` 的 z-index，否则剑形只露一角。
     """
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     js = open(os.path.join(repo, 'frontend', 'app.js'), encoding='utf-8').read()
@@ -10222,8 +10315,9 @@ def check_training(tmp):
     main_src = open(os.path.join(repo, 'backend', 'main.py'), encoding='utf-8').read()
     api_src = open(os.path.join(repo, 'backend', 'core', 'api.py'), encoding='utf-8').read()
     tr_src = open(os.path.join(repo, 'backend', 'core', 'training.py'), encoding='utf-8').read()
+    pack_src = open(os.path.join(repo, 'resources', 'make_pack.py'), encoding='utf-8').read()
 
-    from core import accounts, settings, training
+    from core import accounts, resources, settings, training
 
     # 1) 头像设置：默认游戏内，非法值回游戏内
     assert settings.DEFAULTS.get('acctAvatar') == 'game', '账号头像默认值必须是游戏内'
@@ -10297,6 +10391,37 @@ def check_training(tmp):
     assert v['hasToken'] is True and v['syncedAt'].startswith('2026-11-29')
     assert v['account']['avatar'].endswith('/avatar/sp.png')
 
+    # 3.1) 公共技能：快照里是被剥掉等级后缀的裸 id（skcom_heal_up），而官方 CDN
+    #      上只有 skcom_heal_up[1]/[2]/[3].png——裸 id 拼地址必 404，整格空着
+    #      （2026-11-29 用户报的「部分图标丢失」）。资源包 chars[].skills 是
+    #      character_table 原样 id，用它补图标，顺带把技能正式名补回来。
+    snap2 = {'account': {'uid': '2', 'nickName': '丙号'},
+             'chars': [{'charId': 'char_c', 'name': '丙', 'rarity': 5, 'elite': 2,
+                        'level': 80,
+                        'skills': [{'id': 'skcom_heal_up', 'name': 'skcom_heal_up',
+                                    'mastery': 0}]}]}
+    keep_ct, keep_stt = resources.char_table, resources.skill_table
+    try:
+        resources.char_table = lambda: {'char_c': {'name': '丙',
+                                                   'skills': ['skcom_heal_up[3]']}}
+        resources.skill_table = lambda: {'skcom_heal_up[3]': '治疗强化·γ型'}
+        accounts.get_account = lambda f: snap2
+        v2 = training.view('y.json')
+    finally:
+        resources.char_table, resources.skill_table = keep_ct, keep_stt
+        accounts.get_account = keep_acc
+    s2 = v2['chars'][0]['skills'][0]
+    assert s2['id'] == 'skcom_heal_up[3]', '没按资源包补全等级后缀：%r' % s2['id']
+    assert 'char_skill/skcom_heal_up%5B3%5D.png' in s2['icon'], s2['icon']
+    assert s2['name'] == '治疗强化·γ型', '技能名还停在裸 id：%r' % s2['name']
+    # 资源包里确实带着带后缀的技能 id（make_pack 生成、随包发布）
+    _ids = [s for c in resources.char_table().values()
+            for s in (c.get('skills') or []) if isinstance(s, str)]
+    assert _ids, '资源包没带干员技能 id（重跑 make_pack / sync_pack）'
+    assert any('[' in s for s in _ids), '资源包里没有 skcom_xxx[n] 这种带后缀的 id'
+    assert "'skills': [str(s.get('skillId')" in pack_src, \
+        'make_pack 没把干员技能 id 写进资源包'
+
     # 4) 界面与接口：tab / 面板 / 刷新按钮 / 两个接口 / 通用图标代理
     assert 'data-mod="training"' in html and 'id="mod-training"' in html, '干员练度 tab 没接上'
     assert 'id="btn-tr-refresh"' in html, '练度页缺刷新按钮'
@@ -10307,10 +10432,29 @@ def check_training(tmp):
     assert 'function acctAvatarUrl' in js and "=== 'secretary'" in js, '头像没按设置取图'
     # 默认值钉在 js 里：设置里没这个键（老用户）时也得走游戏内头像
     assert "'game')" in js and 'acctAvatar' in js
+    # 图标偶发失败要重试一次再放弃：直接 remove 会让「偶尔超时」变成「永久缺一格」
+    assert 'function trImgFail' in js and 'onerror="trImgFail(this)"' in js, \
+        '练度图标失败没重试，偶发断流就永久少一张'
     assert "m.get('kind') == '证章'" in tr_src, '证章没被挡在模组列外'
     assert '.tr-skill' in css and '.tr-mod' in css and '--tr-cols' in css
 
-    # 5) 半透明薄荷：--mint 是十六进制，套进 rgba() 是非法值（分页高亮曾经因此失效）
+    # 5) 精英化 / 专精图标（2026-11-29 换的 PRTS 那套）
+    #   剑形三档是本地素材（约 2~3KB，跟包走，不走 CDN）；专精是内联 SVG 三圆花,
+    #   不能再退回 M1/M2/M3 文字角标——用户就是嫌那三个字母占地方。
+    for _lv in (0, 1, 2):
+        _p = os.path.join(repo, 'frontend', 'img', 'elite-%d.png' % _lv)
+        assert os.path.isfile(_p) and os.path.getsize(_p) > 500, '缺精英化图标素材：%s' % _p
+    assert 'function eliteIco' in js and 'const ELITE_COLOR' in js, '精英化图标生成函数没了'
+    assert 'function masteryIco' in js and 'TR_MK_DOT' in js, '专精花没了'
+    assert 'TR_MARK' not in js, '专精还留着 M1/M2/M3 文字角标'
+    for _lv in (0, 1, 2):
+        assert 'url(img/elite-%d.png)' % _lv in css, 'E%d 剑形没挂到样式上' % _lv
+    assert '-webkit-mask-image' in css, 'Chromium 还要 -webkit-mask-image'
+    assert '.tr-mk .on' in css and '.tr-mk .off' in css, '专精点亮/未点亮没分色'
+    # 头像角标必须压过 .tr-avimg img 的 z-index，否则只露出外面那一角（本次踩过）
+    assert '.tr-tier {' in css and 'z-index: 3' in css, '精英角标会被头像图盖住'
+
+    # 6) 半透明薄荷：--mint 是十六进制，套进 rgba() 是非法值（分页高亮曾经因此失效）
     assert '--mint-rgb' in css and '--mint-rgb' in themes, '缺 --mint-rgb 三元组'
     assert 'rgba(var(--mint),' not in css, '还有非法的 rgba(var(--mint)) 写法'
     assert '.gs-page-btn.active' in css and 'rgba(var(--mint-rgb)' in css

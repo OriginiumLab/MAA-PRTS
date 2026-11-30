@@ -2247,6 +2247,27 @@ ldconsole adb --index N --command get-serialno
 那个地址（交给 `ensure` 去启动它），只有档案地址（没钉过）才有「单台在线就
 顶上」的老兜底。
 
+### 一键长草 / 多账号排程也要过这层闸（2026-11-29）
+
+`skills.run_skill` 有闸，但**「一键长草」和多账号排程走的是另一条链**：
+`daily.run` → `maaplan.run_plan` → `_run_group` → `run_core`，原先直接从 adb
+连，模拟器没开就只报一句「连不上模拟器：emulator-5556」，用户当场以为是
+程序坏了（他之前用助手里的作业 / 导航路跑，那条路是过闸的，所以印象里
+「都会帮我开模拟器」）。
+
+现在 `_run_group` 里每台设备先过 `_ensure_env`：`envcheck.ensure(address=组的
+地址, maa_dir=该号的 MAA, profile=该号的档案)`。三个细节：
+
+- **同一台只查一次**：按键 `(MAA 目录, 档案, 地址)` 记忆结果，同设备的第二个
+  号不再问一遍 adb；查失败也记忆，不会再等一轮 90 秒；
+- **被拦下就整台跳过**：这台所有号记 `环境没准备好：…`，**一次 `run_core`
+  都不调**——否则还要白等两小时超时，报出来的错更难懂；
+- **闸自己崩了放行**：`envcheck` 抛异常只写一句「环境检查没做成」，交给
+  `run_core` 报真因，不能因为检测坏了把整批任务堵死。
+
+多开时这条链跑在独立子进程里（`skillworker` 的 `kind='plan'`），子进程同样
+走 `_run_group`，所以启动模拟器也是子进程发的，行为一致。
+
 ### 日志口径（用户要的「不显示出来」）
 
 | 情况 | 日志 | 返回值 |
@@ -2404,7 +2425,7 @@ MAA 的 `gui.new.json` 里 `ConnectSettings` 抄（MuMu→`mumu`+Extras 快速�
   失败就存原图；压图失败不致命；
 - 取不到 → 404，前端 `img onerror` 自杀并露出首字/占位块，不裂图。
 
-### 拼装里的五个坑
+### 拼装里的六个坑
 
 1. **分队名 ≠ 技能名，别拿反。** 编队这个东西游戏里叫「策略」，但**分队名是
    带队的干员 / NPC**（登录版 `bandInfo[id].name`、公开版 `initiatorName`，
@@ -2427,6 +2448,14 @@ MAA 的 `gui.new.json` 里 `ConnectSettings` 抄（MuMu→`mumu`+Extras 快速�
    然后直接 `module.get()`。现在统一走 `_skill_view()` / `_module_view()`：
    证章直接当没有，其余按 id 拼 CDN 图兜底（`char_skill/<id>.png`、`uniequip/<id>.png`，
    技能 id 的方括号要 `quote(safe='')`），`chessSquad` 里夹 `null` 也先 `or {}`。
+6. **模式名以接口的 `mode` 为准，别照代号表硬翻。** 森空岛的对局里
+   `modeDifficulty` 只是代号（`FAST` / `NORMAL` / `HARD` / `ABYSS`），中文在
+   `mode` 里，而且**语义随类型变**：联合模拟给的是难度名（终极 / 绝境 / 险境 /
+   标准），独立模拟给的是「规程等级 N」。原来那份照小黑盒猜的表把 `ABYSS`
+   翻成「深潜模拟」、`FUNNY` 翻成「趣味模拟」，游戏里根本没有这两个叫法
+   （2026-11-30 用户对照游戏截图指出）。现在 `_mode_cn()` 先取 `mode`，
+   `MODE_CN` 只在 `mode` 为空时兜底；`规程等级 N` 拼成「独立模拟 · 规程等级13」。
+   类型名也改回游戏用语：`SINGLE` = 独立模拟、`MULTI` = 联合模拟（不是单人 / 多人）。
 
 **前端别把「不是 token 的错」说成 token。** 那天界面上写死的是「token 过期就在
 设置里重贴一次」，用户拿着好 token 反复重贴。现在只有消息里出现
@@ -2446,7 +2475,7 @@ MAA 的 `gui.new.json` 里 `ConnectSettings` 抄（MuMu→`mumu`+Extras 快速�
 | 接口 | 作用 |
 |---|---|
 | `GET /api/garrison/stat?file=<账号>` | 整页数据：`player / season / career / records / counts / updatedAt` |
-| 同上 `&refresh=1` | 先 `invalidate()` 再拉，对应界面上的刷新 |
+| 同上 `&refresh=1` | 先 `invalidate()` 再拉，对应界面右上角的「刷新战绩」（只在战绩视图显示） |
 | `GET /api/garrison/img?u=&s=` | 图标代理（见上） |
 
 `stat()` 里 `uid` 从 `account.uid` 取，不是顶层 `uid`——账号结构是
@@ -2483,6 +2512,29 @@ potential / skillLevel / favor`，`skills[]` 是 `{id, name, mastery}`（mastery
 > 「精英化后人人都有、恒 1 级」的东西，没有独立图。`training._modules()` 直接
 > 按 `kind == '证章'` 滤掉，模组列只放真模组；否则满屏灰块还 404 刷日志。
 
+### 公共技能的等级后缀（2026-11-29 用户报「部分图标丢失」）
+
+技能 id 不能直接用快照里的，得用**资源包**里的那份：
+
+| 来源 | `skcom_heal_up` 这类公共技能长什么样 |
+|---|---|
+| 森空岛 `player/info`（快照） | `skcom_heal_up`（**后缀被剥掉了**） |
+| `character_table.json`（资源包 `chars[].skills`） | `skcom_heal_up[3]` |
+| 官方 CDN | 只有 `skcom_heal_up[1]/[2]/[3].png`，裸 id 一律 404 |
+
+所以 `training._skills()` 先拿快照 id 去资源包的 `chars[charId].skills` 里对，
+对不上就按去掉 `[...]` 的基底再对一遍，命中就用包里的 id 拼图标；技能名同理
+（快照里这类技能的名字就是 id 本身，包里技能表才有「治疗强化·γ型」）。
+
+背景：公共技能在官方数据里是 α/β/γ **三条不同记录**，游戏客户端按 character_table
+的 id 直接取图；森空岛为了统一展示把后缀抹平了，于是「同一个干员的技能只有第一格
+是空的」——`skchr_*` 都在，缺的全是 `skcom_*`。资源包里 103 条带后缀的 id 就是
+这批。判据很简单：某个号缺的图标如果全是 `skcom_` 开头，就是这个原因，不是 token、
+不是网络。
+
+`make_pack.py` 生成 `chars[].skills` 时**必须原样保留方括号**（它是文件名的组成
+部分，不是可选的修饰）。旧包没有这个字段时 `_skills()` 退回裸 id，最差是占位块。
+
 ### 统计口径
 
 - `total / sixStar / e2 / mastery3 / module3 / moduleCount / favorMax` 全部
@@ -2517,7 +2569,6 @@ potential / skillLevel / favor`，`skills[]` 是 `{id, name, mastery}`（mastery
 前端 `acctAvatarUrl(a)` 是唯一出口，侧栏账号卡、设置页预览、顶部大头像三处都
 走它；两样数据都没有（MAA 导入的号）就退昵称首字，`img onerror` 自删。
 
-## 定时任务（`scheduler.py`，2026-11-22）
 ## 定时任务（`scheduler.py`，2026-11-22）
 
 设置里的「定时任务」页：到点启动外部程序，支持链式启动。只做「把用户的程序

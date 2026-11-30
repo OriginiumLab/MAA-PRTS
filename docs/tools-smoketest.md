@@ -997,5 +997,38 @@ v2.8.7 装好后桌面快捷方式还是旧图。`install.ps1` 换完文件直�
   `game` 是兜底；
 - **样式**：`--mint-rgb` 在两个主题里都定义了，`rgba(var(--mint),` 这种非法写法
   一个都不许留（分页高亮曾经因此一直不生效）。
+- **公共技能的等级后缀**（2026-11-29 补，用户报「部分图标丢失」）：喂一个技能 id
+  是裸 `skcom_heal_up` 的快照 + 一个 `char_table` 里给 `skcom_heal_up[3]` 的桩，
+  断言出来的 `id/icon/name` 都变成带后缀那份（`skcom_heal_up%5B3%5D.png`、
+  「治疗强化·γ型」）；同时检查 `resources.char_table()` 里真有带 `[` 的 id、
+  `make_pack.py` 里有生成 `chars[].skills` 的代码——只修一半（改了客户端没改
+  资源包）照样满屏空格；
+- **图标重试**：`trImgFail` 必须存在且挂在 `onerror` 上——直接 `remove()` 会把
+  偶发超时变永久缺图。
+- **精英化 / 专精图标**（2026-11-29 换 PRTS 那套）：`frontend/img/elite-0/1/2.png`
+  三张素材要在（每张 >500 字节，缺一张角标就是空白）；`eliteIco` / `ELITE_COLOR`
+  在 js 里；`url(img/elite-N.png)` 与 `-webkit-mask-image` 在 css 里（只写标准
+  `mask-image` 在 Chromium 上不生效）；`.tr-tier` 的块里必须有 `z-index: 3`——
+  头像 `<img>` 带 z-index:1，不压住的话剑形只有露在头像外的一角可见；
+  专精改成三圆花后 `TR_MARK`（M1/M2/M3 文字）不许再出现，`.tr-mk .on/.off`
+  两种点态都在。
 
 全部打桩，不联网、不写真账号。
+
+### B89 多账号排程 / 一键长草的环境闸（2026-11-29）
+
+用户报「之前他都会帮我开模拟器，现在不会了」：`skills.run_skill` 有 `envcheck`
+这层闸，「一键长草」走的却是 `run_plan → _run_group → run_core`，直接从 adb
+连，模拟器没开就只报「连不上模拟器」。这条用例拿一个两台号的假组跑
+`maaplan._run_group`，`run_core` / `prepare_copilot` / `maa.running_in` 全打桩：
+
+- **闸拦下时一次 `run_core` 都不许调**，两个号都记 `环境没准备好：…`，
+  日志里有一句「没准备好」（否则还是白等超时，报错更难懂）；
+- **同台只查一次**：正常放行时 `ensure` 调 1 次、`run_core` 调 2 次；
+- **闸自己崩了放行**：`ensure` 抛异常 → 仍然跑，日志写「环境检查没做成」；
+- 源码里 `address=(g['address'] or None)` 必须在——不传地址就会退成档案里的
+  那台，多开时永远只启动第一个实例（和 2026-11-23 那个坑同源）。
+
+B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放行：它验的是
+逐号 spec，环境的事归 B89，别在一处重复验。
+
