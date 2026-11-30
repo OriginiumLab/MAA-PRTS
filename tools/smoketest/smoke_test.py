@@ -10167,7 +10167,7 @@ def check_garrison_stat(tmp):
                  'skillId': 'sk1'},
                 None,                       # 列表里夹 null 是见过的
             ],
-            'gameStartTs': 500, 'gameEndTs': 900,
+            'gameStartTs': 500, 'gameEndTs': 900, 'mode': '规程等级13',
             'modeDifficulty': 'FAST', 'modeType': 'SINGLE', 'passRound': 7}
     raw = {'gameUserInfo': {'name': '测试博士', 'level': 120,
                             'avatar': {'url': 'https://web.hycdn.cn/av.png'}},
@@ -10233,12 +10233,17 @@ def check_garrison_stat(tmp):
     # 单场基础字段
     r = d['records'][0]
     assert (r['id'], r['success'], r['dur']) == ('r1', True, 2940), (r['id'], r['success'], r['dur'])
-    assert r['modeCn'] == '深潜模拟' and r['modeTypeCn'] == '多人'
+    assert r['modeCn'] == '终极模拟 · 联合模拟' and r['modeTypeCn'] == '联合模拟'
+    # 官方 mode 优先于代号表：独立模拟的 mode 是「规程等级 N」，
+    # 以前被代号表盖成「趣味模拟」，游戏里根本没有这个叫法
+    assert d['records'][1]['modeCn'] == '独立模拟 · 规程等级13', d['records'][1]['modeCn']
 
     # 4) 界面结构：两个 tab + 战绩面板 + 详情抽屉
     assert 'data-garview="quick"' in html and 'data-garview="stat"' in html, '卫戍协议没分 tab'
     assert 'id="gar-pane-quick"' in html and 'id="gar-pane-stat"' in html
     assert 'id="gs-root"' in html, '战绩面板没挂载点'
+    assert 'id="btn-gs-refresh"' in html, '战绩视图缺刷新按钮（空态文案还让人点它）'
+    assert 'btn-gs-refresh' in js and 'gsEnsure(true)' in js, '刷新按钮没绑强制拉取'
     assert 'gs-dt-opers' in js, '详情里的干员卡漏了网格容器（会一张撑满一行）'
     assert 'function gsOpenDetail(' in js and 'class="gs-drawer"' in js
     assert 'GS_GOLDEN' in js, '精锐标记没用内联 SVG（会多一张图）'

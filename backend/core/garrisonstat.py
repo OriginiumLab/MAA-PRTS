@@ -36,12 +36,15 @@ ACTIVITY = 'act3autochess'          # 兜底赛季；正常从接口回来的值
 GUIDE_TTL = 6 * 3600
 RES_TTL = 12 * 3600
 
-# 难度代号 → 游戏里的叫法（小黑盒同款）
+# 难度代号 → 游戏里的叫法。只在接口没给 ``mode`` 中文名时兜底，别拿它盖掉官方文本：
+# 以前这份表是照小黑盒猜的，把 ABYSS 写成「深潜模拟」、HARD 写成「终极模拟」，
+# 跟游戏里的「终极模拟 / 绝境模拟」全错位。
 MODE_CN = {
-    'FAST': '极速模拟', 'NORMAL': '标准模拟', 'HARD': '终极模拟',
-    'FUNNY': '趣味模拟', 'ABYSS': '深潜模拟', 'TRAINING': '训练模拟',
+    'FAST': '极速模拟', 'NORMAL': '险境模拟', 'HARD': '绝境模拟',
+    'ABYSS': '终极模拟', 'TRAINING': '训练模拟',
 }
-TYPE_CN = {'SINGLE': '单人', 'MULTI': '多人', 'LOCAL': '教学'}
+# 玩法类型就是游戏里的两个入口名：独立模拟 / 联合模拟
+TYPE_CN = {'SINGLE': '独立模拟', 'MULTI': '联合模拟', 'LOCAL': '教学'}
 
 # 森空岛只给 enemyId，不给首领中文名，这里按 handbook id 兜一层；
 # 表外的就显示 enemyId 本身（宁可难看，也别瞎编一个名字）
@@ -409,7 +412,7 @@ def _record_view(res: dict, rec: dict, *, index: int, badges: dict,
         'modeType': rec.get('modeType') or '',
         'modeTypeCn': TYPE_CN.get(rec.get('modeType') or '', rec.get('modeType') or ''),
         'difficulty': diff,
-        'modeCn': MODE_CN.get(diff) or text(rec.get('mode') or '') or '未提供难度',
+        'modeCn': _mode_cn(rec, diff),
         'modeName': text(rec.get('mode') or ''),
         'rounds': _num(rec.get('passRound')),
         'startTs': start, 'endTs': end, 'dur': dur,
@@ -425,6 +428,23 @@ def _record_view(res: dict, rec: dict, *, index: int, badges: dict,
         'bosses': bosses,
         'events': [text(e) for e in (rec.get('events') or []) if text(e)],
     }
+
+
+def _mode_cn(rec: dict, diff: str) -> str:
+    """对局的模式名：接口给的中文优先，代号表只兜底
+
+    森空岛的 ``mode`` 语义随类型变：联合模拟写的是难度（终极/绝境/险境/标准），
+    独立模拟写的是「规程等级 N」。后者挂到类型后面才读得通，
+    所以拼成「独立模拟 · 规程等级13」，别再拿代号表硬翻成「趣味模拟」。
+    """
+    mode = text(rec.get('mode') or '')
+    type_cn = TYPE_CN.get(rec.get('modeType') or '', '')
+    if mode.startswith('规程等级'):
+        return '%s · %s' % (type_cn, mode) if type_cn else mode
+    name = mode or MODE_CN.get(diff) or ''
+    if name and type_cn:
+        return '%s · %s' % (name, type_cn)
+    return name or '未提供难度'
 
 
 def _duration_cn(sec: int) -> str:

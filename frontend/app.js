@@ -5792,7 +5792,7 @@ const GS_ROMAN = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI' };
 // 六档阶数配色取自游戏内等阶角标（灰/白/青绿/青蓝/金/橙）
 const GS_TIER = { 1: '#a8a8a8', 2: '#f0f0f0', 3: '#30d8a8', 4: '#30c0d8', 5: '#f0a800', 6: '#f07800' };
 const GS_PER = 20;
-const GS_FILTERS = [['all', '全部'], ['multi', '多人'], ['single', '单人'], ['fast', '极速']];
+const GS_FILTERS = [['all', '全部'], ['multi', '联合'], ['single', '独立'], ['fast', '极速']];
 // 精锐标记：游戏里干员头像底部那个金色双翼，用内联 SVG 画（省一张图）
 const GS_GOLDEN = '<svg class="gs-golden" viewBox="0 0 26 14" aria-hidden="true" fill="currentColor">'
   + '<path d="M13 5.6c-1.5 0-2.7-1.1-3.3-3.1L8.7 5.9 3.3 4.1l2.5 3.5 4.6.7 2.6-2.7z"/>'
@@ -5872,6 +5872,9 @@ function paintGarView() {
     b.classList.toggle('active', on);
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
+  // 刷新按钮只属于战绩视图：速刷那边有「测试连接 / 开始速刷」，别多一颗按钮
+  const rf = $('#btn-gs-refresh');
+  if (rf) rf.hidden = v !== 'stat';
   if (v === 'stat') {
     garStopPolling();          // 看战绩时别让速刷面板继续轮询
     gsEnsure();
@@ -6084,7 +6087,7 @@ function gsCard(r) {
   return `<article class="gs-rec ${r.success ? 'ok' : 'fail'}" data-rid="${esc(r.id)}" tabindex="0">
     <div class="gs-rec-top">
       <span class="gs-tag${r.success ? '' : ' fail'}">${r.success ? '模拟完成' : '模拟中断'}</span>
-      <span class="gs-rec-mode"><b class="d-${esc((r.difficulty || '').toLowerCase())}">${esc(r.modeCn || '')}</b>${r.modeTypeCn ? ' · ' + esc(r.modeTypeCn) : ''}</span>
+      <span class="gs-rec-mode"><b class="d-${esc((r.difficulty || '').toLowerCase())}">${esc(r.modeCn || '')}</b></span>
       ${fav}
       <span class="gs-rec-trophy">${GS_TROPHY}${r.trophyAfter || 0}
         ${r.trophyAfter !== r.trophyBefore ? `<small>（${r.trophyAfter - r.trophyBefore > 0 ? '+' : ''}${r.trophyAfter - r.trophyBefore}）</small>` : ''}
@@ -6252,7 +6255,7 @@ function gsOpenDetail(rid) {
       <div>
         <h3>${r.success ? '模拟完成' : '模拟中断'}</h3>
         <div class="sub">
-          <span><b>${esc(r.modeCn || '')}</b>${r.modeTypeCn ? ' · ' + esc(r.modeTypeCn) : ''}</span>
+          <span><b>${esc(r.modeCn || '')}</b></span>
           <span>通过 ${r.rounds || 0} 回合</span>
           <span>${gsTime(r.endTs)}</span>
           ${r.dur ? `<span>${gsDur(r.dur)}</span>` : ''}
@@ -7002,6 +7005,20 @@ function bindGlobal() {
   }));
   // 卫戍协议：四个动作 + 表单改动随手记（不提交就切号也不丢）
   $('#gar-test').addEventListener('click', () => garAction('test'));
+  // 战绩查询的刷新：强制跳过 S.garStatOf 里的缓存，重新走一遍森空岛三个接口
+  const gsRefresh = $('#btn-gs-refresh');
+  if (gsRefresh) gsRefresh.addEventListener('click', async () => {
+    if (gsRefresh.disabled) return;
+    const label = gsRefresh.innerHTML;
+    gsRefresh.disabled = true;
+    gsRefresh.textContent = '拉取中…';
+    try {
+      await gsEnsure(true);
+    } finally {
+      gsRefresh.disabled = false;
+      gsRefresh.innerHTML = label;
+    }
+  });
   $('#gar-start').addEventListener('click', () => garAction('start'));
   $('#gar-resume').addEventListener('click', () => garAction('resume'));
   $('#gar-stop').addEventListener('click', () => garAction('stop'));

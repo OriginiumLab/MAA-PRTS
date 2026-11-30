@@ -2425,7 +2425,7 @@ MAA 的 `gui.new.json` 里 `ConnectSettings` 抄（MuMu→`mumu`+Extras 快速�
   失败就存原图；压图失败不致命；
 - 取不到 → 404，前端 `img onerror` 自杀并露出首字/占位块，不裂图。
 
-### 拼装里的五个坑
+### 拼装里的六个坑
 
 1. **分队名 ≠ 技能名，别拿反。** 编队这个东西游戏里叫「策略」，但**分队名是
    带队的干员 / NPC**（登录版 `bandInfo[id].name`、公开版 `initiatorName`，
@@ -2448,6 +2448,14 @@ MAA 的 `gui.new.json` 里 `ConnectSettings` 抄（MuMu→`mumu`+Extras 快速�
    然后直接 `module.get()`。现在统一走 `_skill_view()` / `_module_view()`：
    证章直接当没有，其余按 id 拼 CDN 图兜底（`char_skill/<id>.png`、`uniequip/<id>.png`，
    技能 id 的方括号要 `quote(safe='')`），`chessSquad` 里夹 `null` 也先 `or {}`。
+6. **模式名以接口的 `mode` 为准，别照代号表硬翻。** 森空岛的对局里
+   `modeDifficulty` 只是代号（`FAST` / `NORMAL` / `HARD` / `ABYSS`），中文在
+   `mode` 里，而且**语义随类型变**：联合模拟给的是难度名（终极 / 绝境 / 险境 /
+   标准），独立模拟给的是「规程等级 N」。原来那份照小黑盒猜的表把 `ABYSS`
+   翻成「深潜模拟」、`FUNNY` 翻成「趣味模拟」，游戏里根本没有这两个叫法
+   （2026-11-30 用户对照游戏截图指出）。现在 `_mode_cn()` 先取 `mode`，
+   `MODE_CN` 只在 `mode` 为空时兜底；`规程等级 N` 拼成「独立模拟 · 规程等级13」。
+   类型名也改回游戏用语：`SINGLE` = 独立模拟、`MULTI` = 联合模拟（不是单人 / 多人）。
 
 **前端别把「不是 token 的错」说成 token。** 那天界面上写死的是「token 过期就在
 设置里重贴一次」，用户拿着好 token 反复重贴。现在只有消息里出现
@@ -2467,7 +2475,7 @@ MAA 的 `gui.new.json` 里 `ConnectSettings` 抄（MuMu→`mumu`+Extras 快速�
 | 接口 | 作用 |
 |---|---|
 | `GET /api/garrison/stat?file=<账号>` | 整页数据：`player / season / career / records / counts / updatedAt` |
-| 同上 `&refresh=1` | 先 `invalidate()` 再拉，对应界面上的刷新 |
+| 同上 `&refresh=1` | 先 `invalidate()` 再拉，对应界面右上角的「刷新战绩」（只在战绩视图显示） |
 | `GET /api/garrison/img?u=&s=` | 图标代理（见上） |
 
 `stat()` 里 `uid` 从 `account.uid` 取，不是顶层 `uid`——账号结构是
