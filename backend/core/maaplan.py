@@ -1149,7 +1149,8 @@ def run_core(spec, tid=None, timeout=None):
             # MaaCore 自己走 OperBoxBegin 进干员列表，多停一次只是白等 1 秒，
             # 日志里还会冒出「开始我们的导航」这种看不懂的话。
             if first:
-                eng.stop()
+                # 内部导航：只叫停当前链，**不置 stopped**（用户没按停止）
+                eng.soft_stop()
                 time.sleep(1.0)
                 log('MAA 已停下，开始我们的导航')
                 nav_ok, nav_why = _navigate(
@@ -1580,14 +1581,14 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
                 if spent >= budget - 5:
                     log('这一关跑了 %d 秒还没结束，先停下' % int(spent))
                     failed.append({'stage': code, 'why': '跑满 %d 秒' % int(spent)})
-                    eng.stop()
+                    eng.soft_stop()
                     break
                 else:
                     sub = (state.get('last_sub_error') or '') if state else ''
                     log('这一关 %.0f 秒就被中止了（MAA 没报完任务链就停了%s）'
                         % (spent, ('，卡在 %s' % sub.split('@')[-1]) if sub else ''))
                     failed.append({'stage': code, 'why': '任务被中止'})
-                eng.stop()
+                eng.soft_stop()
             else:
                 log('%s 打完了（单作业模式不判三星，界面停在结算页）' % label)
                 trail.append(code + ('(突袭)' if raid else ''))
@@ -1713,7 +1714,7 @@ def run_custom(spec, tid=None, timeout=None):
                     state['stuck'] = 'idle'
         if not finished:
             log('等了 %d 分钟还没跑完，先停下' % (total // 60))
-            eng.stop()
+            eng.soft_stop()
 
         bad = [c for c in eng.chains if not c.get('ok')]
         for c in bad:
@@ -2211,6 +2212,18 @@ def _wait_run(eng, total, log, state):
         left = deadline - time.time()
         if left <= 0:
             return False
+        if getattr(eng, 'stopped', False):
+            # 用户点了「停止挂机」（stop_live → stop()），或者上层明确放弃。
+            # AsstStop 已经发过，但 MAA 的**多作业链**会把「这一份被停」当成
+            # 「这份作业不行」，接着换下一份继续点——用户 2026-12-02 报的就是
+            # 「按了暂停，作业集还在一直翻 DS-3」。这里补一刀并立刻按「没跑完」
+            # 返回：上层不会再换作业重挂，run_core 的 finally 会 close()
+            # （AsstDestroy）把任务彻底掐掉。
+            try:
+                eng.stop()
+            except Exception:
+                pass
+            return False
         if eng.wait(timeout=min(60.0, left), poll=0.5):
             return True
         if not eng.running():
@@ -2683,7 +2696,7 @@ def _retry_failed(eng, spec, state, log, d, deadline, conn=None):
                 raise RuntimeError('重挂时 AsstStart 返回失败')
             if not _wait_run(eng, max(60.0, deadline - time.time()), log, state):
                 log('第 %d 轮第 %d 段超时，先停下' % (rnd, si + 1))
-                eng.stop()
+                eng.soft_stop()
                 timed_out = True
                 break
         if timed_out:

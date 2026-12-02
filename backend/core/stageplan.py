@@ -71,7 +71,18 @@ def stage_index():
             code = (r.get('code') or '').strip().upper()
             if not code or (r.get('difficulty') or 'normal') != 'normal':
                 continue
-            idx.setdefault(code, r)
+            if code not in idx:
+                idx[code] = r
+                continue
+            # 同名代号跨活动：**必须取活动开始时间最晚的那条**，和
+            # resources.stage_by_code 同一口径。旧活动 act1dp 也有 DS-1 / DS-2
+            # （「午间休息！」），setdefault 留下的是它，于是 flow / chain 全按
+            # 那个老活动的流程序算，把 DP-1~DP-6 当成 DS 的前置（2026-12-02
+            # 用户报：「他出幻觉了，居然告诉我 ds 活动的前置是 dp-6」），
+            # 预检排序也把 DS-3 排到了 DS-1 前面。
+            best = resources.stage_by_code(code)
+            if best is not None:
+                idx[code] = best
         _INDEX['map'] = idx
         _INDEX['at'] = time.time()
         return idx

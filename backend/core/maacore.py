@@ -600,6 +600,23 @@ class Engine:
             except Exception:
                 pass
 
+    def soft_stop(self):
+        """自己叫停当前任务链（为了导航 / 换段 / 换关），**不算「用户点了停止」**
+
+        和 :meth:`stop` 只差一件事：不置 ``stopped`` / ``stopped_by_user``。
+
+        为什么必须分开：内部导航也会叫停 MAA（`run_core` 先 AsstStop 再自己
+        点去活动地图），以前走的是 ``stop()``，``stopped`` 就永久为 True。
+        ``_retry_failed`` 看到它就以为「用户按了停止」，翻车后再也不换作业
+        ——2026-11-22 用户报的「2 星不换作业」，一半原因在这里（2026-12-02
+        复查时发现）。现在内部叫停一律走这里。
+        """
+        if self._handle:
+            try:
+                self._lib.AsstStop(self._handle)
+            except Exception:
+                pass
+
     def running(self):
         return bool(self._handle and self._lib.AsstRunning(self._handle))
 

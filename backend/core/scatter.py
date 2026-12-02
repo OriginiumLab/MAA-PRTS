@@ -280,6 +280,25 @@ def sort_rows(rows):
     return [t[1] for t in sorted(info, key=key)]
 
 
+def sort_codes(codes):
+    """关卡代号列表按推图顺序排（和 :func:`sort_rows` 同一套键）
+
+    整图活动（DS）的作业集是**按顺序**交给 MAA 的，MaaCore 的多作业链一条接
+    一条跑；顺错了就会先点还没解锁的关、卡在那一关反复重试。预检
+    （``stageplan.review``）和作业站返回的顺序都不保证是推图顺序，所以交给
+    MAA 之前统一过一遍这里。
+
+    2026-12-02 用户报：「挂完教程关卡，不是挂 DS-1，而是 DS-3」——预检按
+    flow_key 排的时候拿错了同名代号（老活动 act1dp 也有 DS-1/DS-2），排序键
+    一乱就从 DS-3 开始。``stageplan.stage_index`` 已经改成取最新活动，这里再
+    兜一层，保证进 MAA 的顺序就是 ST → TR → 普通关 → EX → S。
+    """
+    out = [str(c) for c in (codes or []) if str(c or '').strip()]
+    if len(out) < 2:
+        return out
+    return [r['stage_name'] for r in sort_rows([{'stage_name': c} for c in out])]
+
+
 def node_kind(prefix, key):
     """布局里这一格是什么类型：``'story'``（剧情关）/ ``''``（普通关）"""
     lay = layout_of(prefix) or {}

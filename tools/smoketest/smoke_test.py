@@ -9060,6 +9060,8 @@ def main():
                 lambda: check_ds_order(tmp))
         r.check('B93 DS 整图活动：补 DS-TR-1，整包直接交给 MAA',
                 lambda: check_ds_handoff(tmp))
+        r.check('B94 同名代号取最新活动 / 作业按推图排序 / 暂停真能停',
+                lambda: check_ds_latest_and_stop(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9439,6 +9441,83 @@ def check_ds_handoff(tmp):
         (maaplan.run_scatter, maaplan.run_core, skills._account_file,
          skills._maa_dir_of, skills._spec_kw, skills._account_name_tail) = orig2
     assert 'DS-TR-1' in raised and not calls, (raised, calls)
+
+
+def check_ds_latest_and_stop(tmp):
+    """B94 同名代号取最新活动 / 作业按推图排序 / 暂停真能停（2026-12-02 晚）
+
+    用户真机报的三件事，根因各不相同：
+
+      1. 「挂完教程关卡不是挂 DS-1，而是 DS-3」+「助手说 DS 的前置是 DP-6」：
+         ``stageplan.stage_index`` 用 ``setdefault`` 建索引，同名代号留下的是
+         **资源包里第一条**——老活动 act1dp 也有 DS-1 / DS-2（「午间休息！」），
+         于是 flow / chain 全按老活动算：DP-1~DP-6 被当成 DS 的前置，预检排序
+         也把 DS-3 排到最前。修法是同名代号改取活动开始时间最晚的那条（和
+         ``resources.stage_by_code`` 同一口径），另外交给 MAA 前再按推图顺序
+         排一遍（``scatter.sort_codes``）。
+      2. 「按了暂停，作业集还在一直翻 DS-3」：MAA 的多作业链会把「这一份被停」
+         当成「这份作业不行」接着换下一份；``_wait_run`` 看到 ``eng.stopped``
+         还继续等，等于没停。现在立刻补一刀并返回「没跑完」，上层不再重挂、
+         ``finally`` 里的 ``close()`` 把任务掐掉。
+      3. 顺带修掉一个埋着的坑：自己导航前的 ``eng.stop()`` 会把 ``stopped``
+         永久置 True，``_retry_failed`` 就以为「用户按了停止」，翻车后从不换
+         作业。现在内部叫停走 ``soft_stop()``，只有用户停才置位。
+    """
+    import inspect
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import maacore, maaplan, scatter, stageplan
+
+    # ---- ① 同名代号只认最新活动 ----
+    row = stageplan.row_of('DS-1')
+    assert row.get('stageId') == 'act56side_01', row
+    assert row.get('zoneName') == '美梦时间', row
+    pre = stageplan.prereq_codes('DS-1')
+    assert not [c for c in pre if c.startswith('DP-')], pre      # 别把 DP 当前置
+    plan = stageplan.expand(['DS-1', 'DS-2', 'DS-3', 'DS-8', 'DS-TR-1'])
+    codes = [x['code'] for x in plan]
+    assert codes == ['DS-TR-1', 'DS-1', 'DS-2', 'DS-3', 'DS-8'], codes
+
+    # ---- ② 作业按推图顺序排（进 MAA 的顺序）----
+    got = scatter.sort_codes(['DS-3', 'DS-8', 'DS-1', 'DS-TR-1', 'DS-2'])
+    assert got == ['DS-TR-1', 'DS-1', 'DS-2', 'DS-3', 'DS-8'], got
+    assert scatter.sort_codes(['DS-1']) == ['DS-1']
+    assert scatter.sort_codes([]) == []
+
+    # ---- ③ 暂停：stopped 之后不许再等，且真的补一刀 ----
+    class FakeEng:
+        stopped = True
+
+        def __init__(self):
+            self.stops = 0
+
+        def stop(self):
+            self.stops += 1
+
+        def wait(self, timeout=None, poll=1.0):
+            raise AssertionError('用户已经按了停止，不该再 wait')
+
+        def running(self):
+            return True
+
+    eng = FakeEng()
+    t0 = time.time()
+    ok = maaplan._wait_run(eng, 600, lambda *_: None, {})
+    assert ok is False and eng.stops >= 1, (ok, eng.stops)
+    assert time.time() - t0 < 2, '停止后还在干等'
+
+    # soft_stop 不置 stopped（内部导航用），stop 才置位
+    e = maacore.Engine.__new__(maacore.Engine)
+    e._handle = None
+    e.stopped = False
+    e.stopped_by_user = False
+    e.soft_stop()
+    assert e.stopped is False and e.stopped_by_user is False
+    e.stop(external=True)
+    assert e.stopped is True and e.stopped_by_user is True
+
+    # run_core 自己导航那段必须走 soft_stop（旧代码 eng.stop() 埋了「不换作业」的坑）
+    src = inspect.getsource(maaplan.run_core)
+    assert 'eng.soft_stop()' in src, '内部导航还在用 stop()，会把 stopped 置脏'
 
 
 def check_plan_env_gate(tmp):
