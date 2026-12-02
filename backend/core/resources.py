@@ -907,7 +907,7 @@ def activity_list(limit: int = 16) -> list:
     rows.sort(key=lambda r: (state_rank(r), sort_key(r)), reverse=True)
 
     out = []
-    for r in rows[:limit]:
+    for r in rows:
         a = acts.get(r['id']) or {}
         out.append({
             'id': r['id'],
@@ -919,15 +919,43 @@ def activity_list(limit: int = 16) -> list:
             'end': a.get('end') or 0,
             'reprint': r['id'] in RERUN_ACTS,
         })
-    return out
+
+    # 上游包还没跟上的当期活动：手补（见 EXTRA_ACTS）。按 prefix 去重——包里
+    # 一旦出现同前缀的关卡，说明上游补齐了，这条自动让位，不用记着删。
+    # 补进来的排最前（游戏里正在开的那期），count 给 0：前端据此不显示关数。
+    have = {x['prefix'] for x in out if x.get('prefix')}
+    extra = [{'id': e['prefix'], 'num': 0, 'name': e['name'],
+              'prefix': e['prefix'], 'count': 0,
+              'start': e.get('start') or 0, 'end': e.get('end') or 0,
+              'reprint': False, 'manual': True}
+             for e in EXTRA_ACTS
+             if e['prefix'] not in have
+             and (not e.get('end') or e['end'] >= now)]
+    return (extra + out)[:limit]
 
 
 #: 复刻活动：资源包里没有「是不是复刻」这个字段，只能按活动 id 记一条。
 #: 前端快捷栏会在名字后面挂「复刻」标记，助手也据此提醒「去年打过今年突袭没奖励」。
 #: 加新复刻就在这里补一行，注释写清楚活动名和日期来源。
-RERUN_ACTS = {
-    'act46side': 'OS',      # 雪山降临1101（2026-11-22 用户确认是复刻）
-}
+#: 2026-12-02 撤掉 act46side（OS 雪山降临1101）：关卡已经结束，复刻标记只会在
+#: 快捷栏里把它顶在新活动前面，反而看不见当期那期。等它下次复刻再补回来。
+RERUN_ACTS = {}
+
+#: 上游包还没追上、但游戏里已经开了的活动（按代号手补）。
+#:
+#: 为什么要有这个：资源包跟着客户端版本走（``sync_pack`` 拉的是
+#: yuanyan3060/ArknightsGameResource 的 gamedata），新活动开服那天上游还是上
+#: 一版数据，CI 每天 12:00 / 16:00 两次同步，通常要等 1~2 天才补齐。这段时间
+#: 快捷栏里没有当期活动，用户 2026-12-02 明确要求「导航栏要显示最新活动」。
+#:
+#: 字段：``prefix`` 活动代号（和 eventnav.ENTRIES 一致）、``name`` 游戏内活动名、
+#: ``start``/``end`` 起止时间戳（用于排序和「还剩几天」，取自游戏内「作战结束
+#: 时间」）。包里有同前缀关卡后自动让位，不用记着删。
+EXTRA_ACTS = [
+    # 星星不愿入睡：2026-12-02 04:00 开，2026-12-16 03:59 结束（游戏内截图）
+    {'prefix': 'DS', 'name': '星星不愿入睡',
+     'start': 1796155200, 'end': 1797364740},
+]
 
 
 def _code_prefix(codes) -> str:

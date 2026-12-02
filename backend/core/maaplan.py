@@ -1357,18 +1357,17 @@ def run_scatter(spec, tid=None, timeout=None):
                 'failed_why': '', 'swaps': [], 'paused': '', 'pauseDetail': '',
                 'trained': {}, 'trainSummary': {}, 'stageReport': 'trail'}
 
-    # 先到 S 关界面：复用活动导航（点「喀兰之心」那个分区节点），它认得出
-    # 主页 / 终端页 / 活动地图，比我们自己拼一条路稳。
-    # 已经在 S 关界面就别再导航一次：那页右下角也摆着三个分区节点，
-    # eventnav 的「已经在活动地图上」会成立，接着去点「喀兰之心」，画面不变
-    # 就判失败——多绕一圈还报个假错误。
+    # 先到散点关卡界面：复用活动导航（点分区节点），它认得出主页 / 终端页 /
+    # 活动地图，比我们自己拼一条路稳。
+    # 已经在地图上就别再导航一次：eventnav 的「已经在活动地图上」会成立，
+    # 接着去点分区节点，画面不变就判失败——多绕一圈还报个假错误。
     data = touch.shot()
     if scatter.is_here(data, pre):
-        log('已经在 S 关界面，跳过导航')
+        log('已经在散点关卡界面，跳过导航')
     else:
         nav_ok, nav_why = eventnav.run(touch, first, log)
         if not nav_ok:
-            log('导航没到 S 关界面：%s' % nav_why)
+            log('导航没到散点关卡界面：%s' % nav_why)
             return {'ok': False, 'error': nav_why, 'stage_trail': [],
                     'stages_failed': [], 'chains': [], 'timed_out': False,
                     'failed_stage': '', 'failed_why': '', 'swaps': [],
@@ -1379,15 +1378,34 @@ def run_scatter(spec, tid=None, timeout=None):
     scatter.back_to_cells(touch, pre, log)
     data = touch.shot()
     if not scatter.is_here(data, pre):
-        log('到了「%s」但没认出任何关卡按钮（模板过期？）' % (lay.get('label') or pre))
-        return {'ok': False, 'error': 'S 关按钮一个都没认出来',
+        log('到了「%s」但没认出来（模板过期？）' % (lay.get('label') or pre))
+        return {'ok': False, 'error': '散点关卡界面的按钮一个都没认出来',
                 'stage_trail': [], 'stages_failed': [], 'chains': [],
                 'timed_out': False, 'failed_stage': '', 'failed_why': '',
                 'swaps': [], 'paused': '', 'pauseDetail': '', 'trained': {},
                 'trainSummary': {}, 'stageReport': 'trail'}
+    # 顺手把挂着的剧情关过掉（只跳剧情、不打关）：DS 的正式关要一道道解锁，
+    # ST-x 不过掉后面全是空气。
+    # **只在「目标关一个都没认到」时才做**：已解锁的关直接打就行；打过勾的剧情
+    # 节点还留在图上、模板照样认得出，每次跑图都去点一遍只会白等十几秒（点开
+    # 只有回顾，没有「开始剧情」）。
+    want = {scatter.cell_key(str(r.get('stage_name') or '')) for r in rows}
+    want.discard('')
+    here = set(scatter.cells_of(data, pre))
+    if (want and not (want & here)
+            and any(scatter.node_kind(pre, k) == 'story'
+                    for k in (lay.get('cells') or {}))):
+        log('目标关一个都没认到，先看看剧情关是不是没过（%s）'
+            % '、'.join(sorted(want)))
+        went = scatter.run_stories(touch, pre, log)
+        if went:
+            log('顺手过掉 %d 个剧情关，重新认一遍地图' % went)
+            time.sleep(1.5)
+            data = touch.shot()
     cells = scatter.cells_of(data, pre)
     log('认到 %d 个关卡按钮：%s'
-        % (len(cells), '、'.join('%s-S-%d' % (pre, i) for i in sorted(cells))))
+        % (len(cells), '、'.join('%s-%s' % (pre, k) for k in sorted(cells))
+           or '（这一屏只有剧情关/还没标定的关）'))
 
     eng = maacore.Engine(d, on_event=lambda ev: _on_core_event(ev, log, tid, state),
                           owner=spec.get('accountFile') or '')
@@ -1410,21 +1428,44 @@ def run_scatter(spec, tid=None, timeout=None):
                 log('已暂停（%s）' % state['pause'])
                 break
             code = str(row.get('stage_name') or '')
-            idx = scatter.cell_index(code)
+            key = scatter.cell_key(code)
             raid = bool(row.get('is_raid'))
             label = '%s%s' % (code, ' 突袭' if raid else ' 普通')
             log('---- [%d/%d] %s ----' % (i, len(rows), label))
-            if not idx or idx not in (lay.get('cells') or {}):
-                log('跳过 %s：标定里没有这个编号' % code)
+            if not key:
+                log('跳过 %s：这个代号不是散点关卡的写法（%s 那套）'
+                    % (code, '、'.join(sorted(lay.get('cells') or {})) or '空'))
+                continue
+            if key not in (lay.get('cells') or {}):
+                # 没标定 ≠ 坏了：活动刚开时后面的关还没露脸（DS 2026-12-02
+                # 只开到 ST-1），这时点坐标等于瞎点。说清楚，别让用户以为卡死。
+                log('跳过 %s：这张地图上还没标定这一关（还没开放/解锁；'
+                    '出现了再补 navtpl/scatter 的 cells）' % code)
+                failed.append({'stage': code,
+                               'why': '还没开放或没解锁（散点地图上还没有这一关）'})
+                continue
+            if scatter.node_kind(pre, key) == 'story':
+                log('%s 是剧情关，直接过剧情（不交给 MAA）' % code)
+                ok_story, why_story = scatter.open_story(
+                    touch, pre, key, log, pos=cells.get(key))
+                if ok_story:
+                    trail.append(code + '(剧情)')
+                    state.setdefault('results', []).append(
+                        {'stage': code, 'ok': True, 'why': '', 'at': time.time(),
+                         'cid': _cid_of(row.get('filename'))})
+                else:
+                    log('跳过 %s：%s' % (code, why_story))
+                    failed.append({'stage': code, 'why': why_story})
                 continue
             # 格子只在进界面时认一次：详情面板一展开，整屏会蒙一层暗色，
             # 所有模板的分数一起升高（实测 S2/S4 从 0 分涨到 11 分），这时
             # 重新识别会把「有」看成「没有」。坐标是钉死的，认一次就够。
-            if idx not in cells:
+            if key not in cells:
                 log('跳过 %s：进界面时没看到这个按钮（没解锁）' % code)
+                failed.append({'stage': code, 'why': '还没解锁（地图上没有这一关）'})
                 continue
-            ok_open, why = scatter.open_stage(touch, pre, idx, raid, log,
-                                           pos=cells.get(idx))
+            ok_open, why = scatter.open_stage(touch, pre, key, raid, log,
+                                           pos=cells.get(key))
             if not ok_open:
                 log('跳过 %s：%s' % (code, why))
                 failed.append({'stage': code, 'why': why})

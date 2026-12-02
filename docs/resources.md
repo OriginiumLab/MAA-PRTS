@@ -156,8 +156,22 @@ python tools\sync_pack.py --from-dir "E:\.github-ARK\ArknightsGameResource"
 生成时会**先继承旧包里已有的条目，再用运行时缓存覆盖**，所以缓存文件不存在也不会
 把已有的 73 条清零。
 
-当前基准（游戏版本 `26-10-29`）：`chars 469`（可获取 440）/ `stages 3647`（其中剧情关 208）/
-`skills 1846` / `equips 924` / `zones 492` / `activities 325` / `subProfessions 73`，体积 0.58 MB。
+当前基准（游戏版本 `26-11-13`）：`chars 470` / `stages 3671`（其中剧情关 208）/
+`skills 1911` / `equips 926` / `zones 499` / `activities 328` / `subProfessions 73`，体积 0.61 MB。
+
+## 上游跟不上时的两个手补表（`resources.py`）
+
+上游 `yuanyan3060/ArknightsGameResource` 跟**客户端版本**走，新活动开服那天包里
+还是上一版（CI 每天 12:00 / 16:00 各同步一次，通常要等 1~2 天）。这段时间快捷栏
+会看不到当期活动、复刻标记也会指错，所以有两条人工兜底：
+
+- `EXTRA_ACTS`：包还没追上的新活动，按 `prefix / name / start / end` 手补一条
+  （`end` 取游戏内「作战结束时间」）。补进来的排最前、`count=0`（前端据此不显示
+  「N 关」）。**包里有同前缀关卡后自动让位**，不用记着删。
+  2026-12-02 补的是 `DS 星星不愿入睡`。
+- `RERUN_ACTS`：复刻活动 id → 代号，前端挂「复刻」标记。活动**关卡结束**时要
+  撤掉（2026-12-02 撤了 `act46side`/OS），否则它会一直顶在快捷栏最前面，把当期
+  新活动挤到后面去。
 
 ## 用户端怎么拿到新包
 

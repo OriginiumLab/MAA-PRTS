@@ -1061,8 +1061,11 @@ function renderQuick() {
 /* 一个活动 chip：名字 + 代号字母（+ 复刻标记 / NEW） */
 function actChip(a, news) {
   const isNew = news.indexOf(a.id) >= 0;
-  return `<button class="chip${isNew ? ' is-new' : ''}" data-q="${esc(a.id)}"
-    title="${esc(a.name)}${a.prefix ? ' · ' + esc(a.prefix) : ''}（${a.count} 关）">
+  // 手补活动（包里还没有关卡，见 resources.EXTRA_ACTS）没有关卡 id 可搜：
+  // 点下去按活动中文名走作业站全文搜，比拿个「DS」去搜关卡名有用。
+  const q = a.manual ? (a.name || a.id) : a.id;
+  return `<button class="chip${isNew ? ' is-new' : ''}" data-q="${esc(q)}"
+    title="${esc(a.name)}${a.prefix ? ' · ' + esc(a.prefix) : ''}${a.count ? '（' + a.count + ' 关）' : ''}">
     <span class="chip-name">${esc(a.name || a.id)}</span>
     ${a.prefix ? `<em class="chip-code">${esc(a.prefix)}</em>` : ''}
     ${a.reprint ? '<i class="chip-rerun" title="复刻活动：去年打过的话，今年突袭没有首通奖励"><b>复</b><b>刻</b></i>' : ''}
