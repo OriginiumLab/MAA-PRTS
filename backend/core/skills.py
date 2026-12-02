@@ -1433,9 +1433,11 @@ def skill_fight(params, log, tid=None):
     # 编队页，再一关排一个 Copilot 任务（单作业模式，不做导航）。
     from . import scatter
     # 判据要连「形状」一起看：只查前缀的话，挂 OS-EX-1 也会被认成散点关卡
-    # （OS 有 layout），然后 cell_index 返回 0、整批静默跳过。
+    # （OS 有 layout）。2026-12-02 起改用 cell_key——DS 的 DS-1 / DS-ST-1
+    # 用 cell_index（只认 -S-<数字>）会被判成 0，分派退回 MaaCore，结果就是
+    # 在地图上一直找不到关卡、干等到超时（用户报「MAA 作业集卡住」）。
     use_scatter = bool(mode == 'copy' and stages
-                       and all(scatter.has(x) and scatter.cell_index(x)
+                       and all(scatter.has(x) and scatter.cell_key(x)
                                for x in stages))
     if use_scatter:
         log('这些是散点关卡（不在关卡列表里），走单作业模式：一关一关点进去打')

@@ -220,6 +220,41 @@ def stage_detail(stage_id):
     return None
 
 
+def stage_by_code(code):
+    """关卡代号 → 资源行（``DS-7`` / ``1-7`` / ``TL-EX-3``）
+
+    作业站的 ``stage_name`` 写的是**代号**，不是 stageId。以前 ``copilot``
+    直接拿它当 stageId 查 :func:`stage_detail`，一个都查不到，于是关键词
+    结果里这些关全是「没有名字 + 排序键 1e9」，列表按作业站接口顺序乱排
+    （2026-12-02 用户截图：DS-7、DS-8、DS-6、DS-5、DS-4、DS-1、DS-2）。
+
+    同名代号（老活动的 ``DS-1`` 是别的图）取**活动开始时间最晚**的那条：新
+    活动的关卡一定是最近开的，老复刻 / 老活动的同代号排在后面。
+    """
+    key = str(code or '').strip().upper()
+    if not key:
+        return None
+    with _lock:
+        if 'by_code' not in _cache:
+            idx = {}
+            for st in _stages(True):
+                c = (st.get('code') or '').upper()
+                if c:
+                    idx.setdefault(c, []).append(st)
+            _cache['by_code'] = idx
+        hits = _cache['by_code'].get(key) or []
+    if not hits:
+        return None
+    if len(hits) == 1:
+        return hits[0]
+    acts = activity_table()
+
+    def _start(st):
+        gid = st['stageId'].split('_')[0]
+        return (acts.get(gid) or {}).get('start') or 0
+    return max(hits, key=_start)
+
+
 def zone_activity() -> dict:
     """zoneId → 活动正式名（没有活动名就用 zone 名）
 
@@ -281,6 +316,17 @@ def resolve(keyword: str) -> dict:
     #    由 copilot.search 排序（磨难优先，简单垫底）
     hit = [s for s in stages if s['code'].lower() == low]
     if hit:
+        # 同一个代号可能被不同活动用过（act1dp 的 DS-1「午间休息！」和 2026-12
+        # 新活动 act56side 的 DS-1「小仙女」）：只留活动开得最晚的那组，不然
+        # 搜 DS-1 会摆出两行一模一样的代号，用户根本分不清该抄哪个
+        if len({x['zoneId'] for x in hit}) > 1:
+            _acts = activity_table()
+
+            def _start(x):
+                gid = x['stageId'].split('_')[0]
+                return (_acts.get(gid) or {}).get('start') or 0
+            _best = max(_start(x) for x in hit)
+            hit = [x for x in hit if _start(x) == _best]
         main = next((s for s in hit if s['difficulty'] == 'normal'), hit[0])
         return {'mode': 'stage', 'title': main['code'] + ' ' + main['name'],
                 'keyword': kw, 'stages': hit}
@@ -907,7 +953,7 @@ def activity_list(limit: int = 16) -> list:
     rows.sort(key=lambda r: (state_rank(r), sort_key(r)), reverse=True)
 
     out = []
-    for r in rows[:limit]:
+    for r in rows:
         a = acts.get(r['id']) or {}
         out.append({
             'id': r['id'],
@@ -919,15 +965,43 @@ def activity_list(limit: int = 16) -> list:
             'end': a.get('end') or 0,
             'reprint': r['id'] in RERUN_ACTS,
         })
-    return out
+
+    # 上游包还没跟上的当期活动：手补（见 EXTRA_ACTS）。按 prefix 去重——包里
+    # 一旦出现同前缀的关卡，说明上游补齐了，这条自动让位，不用记着删。
+    # 补进来的排最前（游戏里正在开的那期），count 给 0：前端据此不显示关数。
+    have = {x['prefix'] for x in out if x.get('prefix')}
+    extra = [{'id': e['prefix'], 'num': 0, 'name': e['name'],
+              'prefix': e['prefix'], 'count': 0,
+              'start': e.get('start') or 0, 'end': e.get('end') or 0,
+              'reprint': False, 'manual': True}
+             for e in EXTRA_ACTS
+             if e['prefix'] not in have
+             and (not e.get('end') or e['end'] >= now)]
+    return (extra + out)[:limit]
 
 
 #: 复刻活动：资源包里没有「是不是复刻」这个字段，只能按活动 id 记一条。
 #: 前端快捷栏会在名字后面挂「复刻」标记，助手也据此提醒「去年打过今年突袭没奖励」。
 #: 加新复刻就在这里补一行，注释写清楚活动名和日期来源。
-RERUN_ACTS = {
-    'act46side': 'OS',      # 雪山降临1101（2026-11-22 用户确认是复刻）
-}
+#: 2026-12-02 撤掉 act46side（OS 雪山降临1101）：关卡已经结束，复刻标记只会在
+#: 快捷栏里把它顶在新活动前面，反而看不见当期那期。等它下次复刻再补回来。
+RERUN_ACTS = {}
+
+#: 上游包还没追上、但游戏里已经开了的活动（按代号手补）。
+#:
+#: 为什么要有这个：资源包跟着客户端版本走（``sync_pack`` 拉的是
+#: yuanyan3060/ArknightsGameResource 的 gamedata），新活动开服那天上游还是上
+#: 一版数据，CI 每天 12:00 / 16:00 两次同步，通常要等 1~2 天才补齐。这段时间
+#: 快捷栏里没有当期活动，用户 2026-12-02 明确要求「导航栏要显示最新活动」。
+#:
+#: 字段：``prefix`` 活动代号（和 eventnav.ENTRIES 一致）、``name`` 游戏内活动名、
+#: ``start``/``end`` 起止时间戳（用于排序和「还剩几天」，取自游戏内「作战结束
+#: 时间」）。包里有同前缀关卡后自动让位，不用记着删。
+EXTRA_ACTS = [
+    # 星星不愿入睡：2026-12-02 04:00 开，2026-12-16 03:59 结束（游戏内截图）
+    {'prefix': 'DS', 'name': '星星不愿入睡',
+     'start': 1796155200, 'end': 1797364740},
+]
 
 
 def _code_prefix(codes) -> str:
