@@ -1079,3 +1079,22 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 - `LAYOUTS['DS']['story_keys']` 只有 `('ST-1',)`，`run_stories(only=...)` 在图上
   同时挂着两个剧情节点时也只点 ST-1（用假 touch + 替换识别函数验证调用次数）；
 - `resources.stage_by_code('DS-7')` 能查到资源行（有关卡名和 flow 位置才排得出顺序）。
+
+### B93 DS 整图活动：补 DS-TR-1，过完 ST-1 整包交给 MAA（2026-12-02）
+
+用户口径：「DS 只需要帮忙过 DS-ST-1，然后 MaaCore 内置运行 DS-TR-1、DS-1 到 8
+的作业集合」，并特别指出「如果没有 DS-TR-1，MAA 的这个作业集会报错」。这条
+用例钉四件事：
+
+- `LAYOUTS['DS']` 声明 `handoff` / `chain`，OS 没有（S 关仍走单作业模式，
+  MAA 认不出积雪地图）；
+- `skills._pad_chain()` 把 `DS-TR-1` 补到最前面；已经点名了、`mode='fight'`、
+  OS 的活动都不补；
+- `run_scatter(stories_only=True)` 只调 `run_stories`，一个关卡都不点
+  （`open_stage` 调用次数必须为 0），也不开 MaaCore 引擎；
+- `core_tasks` 在 `noStartUp` 时把 `StartUp` 从任务表剔掉（用户说「不用切号」
+  时不能还跑一遍开始唤醒），但 `Copilot` 还在——导航照做。
+
+另外 B79 的断言跟着新口径改了三处：`fight` 默认要做界面检查、`_nav_first`
+单账号也补 `wakeup + navigate`、`noSwitch` 仍要回主页（只有 `assumeStageList`
+才是原地开打）。

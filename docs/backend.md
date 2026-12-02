@@ -1642,6 +1642,29 @@ Fight → Mall → Award`），交给 `maaplan.run_plan` 按「MAA 目录 + 模�
 （地图页左下角「小仙女们的赠礼」）：`_near_map` / `run()` 里**有 `map` 就只认
 `map`**，`base` 命中只说明人在主页；没有 `map` 的老活动（OS）沿用老判据。
 
+### 整图活动：过完剧情就整包交给 MAA（`handoff`，2026-12-02）
+
+DS 的 12 个关**全在散点地图上**，不是 OS 那种「只有 S 关浮在图上、其余关在列表
+里」。一关一点要求每关都有模板，DS-1~8 现在标不出来；而 MAA 的 Copilot 认得
+地图上的关卡标签（`Copilot@ClickStageName` 会 OCR 到「DS-1」那行字），整包扔给
+它反而更稳。用户原话：「过了 DS-ST-1 就行了，然后 MaaCore 内置运行 DS-TR-1、
+DS-1 到 8 的作业集合」。
+
+- `LAYOUTS['DS']` 声明 `handoff: True` / `chain: ('TR-1',)`，读法
+  `scatter.handoff_of()` / `chain_of()`。**OS 没有这两个键**，S 关仍走单作业模式。
+- `skills._pad_chain()`：用户只说「DS-1 到 8」时把 `DS-TR-1` 补到最前面，
+  日志写「补解锁链」并说明原因。**不补必报错**：TR-1 不打掉，DS-1 在地图上
+  还是灰的，MAA 的第一行就导航失败、整条任务链报错（用户原话：「如果没有
+  DS-TR-1，MAA 的这个作业集会报错」）。已经点名了 TR-1 / `mode='fight'` /
+  OS 都不补。
+- 执行顺序（`skills.skill_fight`）：
+  1. `run_scatter(spec, stories_only=True)`：连模拟器 → 导航到「美梦时间」→
+     只过 `story_keys`（ST-1）→ 立刻返回，一个战斗关都不点、也不开引擎；
+  2. `run_core`：Copilot **多作业模式**（`copilot_list`）整包跑 TR-1 + DS-1~8。
+  3. `noNav`（用户说「直接跑」）时跳过第 1 步的导航与剧情，不乱动界面。
+- 作业站真没有 TR-1 的作业 → 直接 `ValueError`（「这一关不打掉后面的关在地图上
+  还没解锁」），不硬跑、不改口说已经挂上。
+
 ### 一关怎么算结束（2026-11-23 补齐，三个坑一起踩过）
 
 单作业模式下 MaaCore 的收尾回调**不是只有 Completed/Error 两种**，这三种都要认：

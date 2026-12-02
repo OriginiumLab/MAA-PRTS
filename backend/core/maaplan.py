@@ -664,7 +664,13 @@ def core_tasks(spec, maa_dir=None):
     # noStartUp：培养干员时用户说「不用切号、游戏已经开着」，可以跳过唤醒——
     # OperProgress 自己会走 OperBoxBegin 从任意页面进干员列表（见 MaaCore 的
     # OperProgressProcessTask::find_and_open_operator）
-    if 'startup' not in want and not spec.get('noStartUp'):
+    if spec.get('noStartUp'):
+        # 「不用切号」：用户说了别换号（2026-12-02）。skill_fight 的 tasks 里
+        # 本来就写着 startup，光靠上面那个 insert 的判据摘不掉它，所以这里
+        # 显式剔除——不剔除就会跑一遍 StartUp，把界面拉回主页、按切号名换号，
+        # 正是用户说不要的那件事。
+        want = [k for k in want if k != 'startup']
+    elif 'startup' not in want:
         want.insert(0, 'startup')
 
     stages = [_clean_stage(s) for s in (spec.get('stages') or []) if _clean_stage(s)]
@@ -1293,8 +1299,12 @@ def _single_params(row, spec):
     return p
 
 
-def run_scatter(spec, tid=None, timeout=None):
+def run_scatter(spec, tid=None, timeout=None, stories_only=False):
     """散点式关卡（S 关这类）：一关一关点进去，用**单作业模式**打
+
+    ``stories_only=True`` 时只做前半段：导航到活动地图 → 把剧情关过掉
+    （``LAYOUTS[...]['story_keys']``）→ 立刻返回，一个战斗关都不点。
+    给 DS 这种「过完 ST-1 就整包交给 MAA」的活动用（见 :func:`run_story_pass`）。
 
     和 :func:`run_core` 唯一的区别：作业不是「整队排给 MAA 让它自己找关」，而是
     我们自己点到干员编队页、一关排一个 Copilot 任务。原因见 :mod:`scatter`：
@@ -1315,9 +1325,10 @@ def run_scatter(spec, tid=None, timeout=None):
         raise ValueError('还没设置 MAA 目录')
 
     rows = [r for r in (spec.get('copilotList') or []) if r.get('filename')]
-    if not rows:
+    if not rows and not stories_only:
         raise ValueError('散点关卡要作业文件（copilotList 是空的）')
-    first = str(rows[0].get('stage_name') or '')
+    first = str(rows[0].get('stage_name') or '') if rows \
+        else str((spec.get('stages') or [''])[0])
     pre = eventnav.prefix_of(first)
     lay = scatter.layout_of(pre)
     if not lay:
@@ -1325,10 +1336,11 @@ def run_scatter(spec, tid=None, timeout=None):
     # 作业站给的是热度 / 时间混排（截图里 DS-7 排在 DS-1 前面），散点图必须按
     # 推图顺序一关一关点：先点没解锁的格子只会白报一串失败（见 sort_rows）
     rows = scatter.sort_rows(rows)
-    log('%s：%s，一关一个作业（单作业模式）'
-        % (lay.get('label') or pre, '、'.join(
-            '%s%s' % (r.get('stage_name'), '突袭' if r.get('is_raid') else '')
-            for r in rows)))
+    if rows:
+        log('%s：%s，一关一个作业（单作业模式）'
+            % (lay.get('label') or pre, '、'.join(
+                '%s%s' % (r.get('stage_name'), '突袭' if r.get('is_raid') else '')
+                for r in rows)))
 
     mine = maa.running_in(d)
     if mine:
@@ -1367,6 +1379,16 @@ def run_scatter(spec, tid=None, timeout=None):
     data = touch.shot()
     if scatter.is_here(data, pre):
         log('已经在散点关卡界面，跳过导航')
+    elif stories_only and spec.get('noNav'):
+        # 用户明说「直接跑 / 不用导航」：不擅自动界面。这时人不在活动地图上，
+        # 剧情关也就过不了 —— 交回去让作业集自己跑（它第一行就会报错，日志
+        # 里能看出是没解锁，用户自己知道怎么办）
+        log('直跑模式：界面不在活动地图上，跳过剧情关（用户说不用导航）')
+        return {'ok': True, 'went': 0, 'tasks': 0, 'chains': [],
+                'stage_trail': [], 'stages_failed': [], 'timed_out': False,
+                'failed_stage': '', 'failed_why': '', 'swaps': [],
+                'paused': '', 'pauseDetail': '', 'trained': {},
+                'trainSummary': {}, 'stageReport': 'trail'}
     else:
         nav_ok, nav_why = eventnav.run(touch, first, log)
         if not nav_ok:
@@ -1377,6 +1399,21 @@ def run_scatter(spec, tid=None, timeout=None):
                     'paused': '', 'pauseDetail': '', 'trained': {},
                     'trainSummary': {}, 'stageReport': 'trail'}
         time.sleep(1.5)
+    if stories_only:
+        # 只过布局里点名的那几个剧情关（DS 只有 ST-1）：过完就撒手，后面的
+        # 战斗关交给 MAA 的作业集（见 LAYOUTS['DS']['handoff']）
+        keys = tuple(lay.get('story_keys') or
+                     tuple(k for k, v in (lay.get('cells') or {}).items()
+                           if v.get('kind') == 'story'))
+        log('只过剧情关：%s（过完就把地图交给 MAA 的作业集）'
+            % ('、'.join('%s-%s' % (pre, k) for k in keys) or '（没有）'))
+        went = scatter.run_stories(touch, pre, log, only=keys or None)
+        log('过掉 %d 个剧情关' % went if went else '这一屏没认出剧情关，跳过')
+        return {'ok': True, 'went': went, 'tasks': 0, 'chains': [],
+                'stage_trail': [], 'stages_failed': [], 'timed_out': False,
+                'failed_stage': '', 'failed_why': '', 'swaps': [],
+                'paused': '', 'pauseDetail': '', 'trained': {},
+                'trainSummary': {}, 'stageReport': 'trail'}
     # 详情面板如果是开着的（上一轮点开过），先点掉再认格子
     scatter.back_to_cells(touch, pre, log)
     data = touch.shot()
