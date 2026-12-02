@@ -6882,9 +6882,9 @@ def check_pages_skills_logs(tmp):
     assert t2.backs == 0 and len(t2.taps) == 1, (t2.backs, t2.taps)
     assert abs(t2.taps[0][0] - round(1920 * pages._CONFIRM_TAP[0])) <= 3, t2.taps
 
-    # ---- ④ 多账号默认走导航（两种例外才直跑） ----
+    # ---- ④ 默认走导航：单号也要唤醒切号（2026-12-02 用户口径） ----
     one = skills._nav_first([('fight', {'stages': ['1-7']})], False)[0][1]
-    assert not one.get('wakeup'), '单个号不该被强制唤醒'
+    assert one.get('wakeup') and one.get('navigate'), one
     many = skills._nav_first([('fight', {'stages': ['1-7']})], True)[0][1]
     assert many.get('wakeup') and many.get('navigate'), many
     for flag in ('assumeStageList', 'noSwitch'):
@@ -8342,8 +8342,10 @@ def check_multi_account_wake(tmp):
          第一步是 sweep 不重复补；补的时候不许改动传进来的原列表；
       3. 接线：run_steps 暴露 switchAccount、``_tool_run_steps`` 真的把它传给
          run_batch（写成 ``switch=sw``，别接一半又丢掉）、SYSTEM 里有这条硬规矩；
-      4. 引导卡片：第一条还是「你可以帮我干什么？」，并且有 TL 商店清空那条
-         （黑名单正好三样，且不含龙门币——用户点名的那三样）。
+      4. 引导卡片：第一条还是「你可以帮我干什么？」，并且有 DS 作业集那条
+         （DS-TR-1 + DS-1 到 8）和「清空 OS 商店」那条（黑名单正好三样，且不含
+         龙门币——用户 2026-12-02 原话「四样去掉龙门币」）；OS 的关卡入口
+         （OS-1~10 / OS-EX / OS-S）跟着活动一起下线，一条都不许留。
     """
     from core import skills, agent
 
@@ -8388,19 +8390,27 @@ def check_multi_account_wake(tmp):
     assert 'switchAccount' in props, 'run_steps 没暴露 switchAccount'
     src = inspect.getsource(agent._tool_run_steps)
     assert 'switch=sw' in src, 'switchAccount 没传给 run_batch'
-    assert '一次任务涉及两个及以上账号' in agent.SYSTEM, 'SYSTEM 里没有多账号唤醒硬规矩'
+    # 2026-12-02 起「点名了账号就唤醒」写进了「第一件事」那一章（单号也算），
+    # 不再只写多账号那句——它是用户那次报障的根因
+    assert '点名了账号（**单号也算**）' in agent.SYSTEM, \
+        'SYSTEM 里没有「点名了账号就唤醒」硬规矩'
 
     # 引导卡片
     js = open(os.path.join(REPO, 'frontend', 'app.js'), encoding='utf-8').read()
     block = js.split('const CHAT_STARTERS = [', 1)[1].split('];', 1)[0]
     first = block.split('[', 1)[1].split(']', 1)[0]
     assert '你可以帮我干什么' in first, first
+    assert [x for x in block.split('\n')
+            if '帮我挂 DS-TR-1、DS-1 到 DS-8 的作业集' in x], \
+        '引导卡片没有「DS 作业集」那条'
     hit = [x for x in block.split('\n')
-           if '帮我将快关闭的 TL 活动商店清空' in x]
-    assert hit, '引导卡片没有「TL 商店清空」那条'
+           if '帮我清空雪山降临（OS）的活动商店' in x]
+    assert hit, '引导卡片没有「清空 OS 商店」那条'
     for w in ('数据增补条', '数据增补', '家具零件'):
         assert w in hit[0], (w, hit[0])
     assert '龙门币' not in hit[0], hit[0]
+    for gone in ('OS-1 到 OS-10', 'OS-EX-', 'OS-S-'):
+        assert gone not in block, ('OS 关卡入口没删干净：%s' % gone)
 
 
 def check_theme_autostart(tmp):
@@ -9046,8 +9056,10 @@ def main():
                 lambda: check_one_confirm(tmp))
         r.check('B91 新活动散点地图（DS）：剧情关自动跳过 / 没解锁要说清楚',
                 lambda: check_ds_scatter_story(tmp))
-        r.check('B92 DS 作业按推图顺序跑 / 只替用户过 ST-1',
+        r.check('B92 DS 作业按推图顺序跑 / 剧情只认 ST-1（手动过剧情时）',
                 lambda: check_ds_order(tmp))
+        r.check('B93 DS 整图活动：补 DS-TR-1，整包直接交给 MAA',
+                lambda: check_ds_handoff(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9235,7 +9247,7 @@ def check_ds_scatter_story(tmp):
 
 
 def check_ds_order(tmp):
-    """B92 DS 作业按推图顺序跑 + 只替用户过 ST-1（2026-12-02）
+    """B92 DS 作业按推图顺序跑 + 剧情只点 ST-1（2026-12-02）
 
     用户截图里搜活动名，作业站返回的关卡是 DS-7、DS-8、DS-6…DS-1、DS-2：
     接口按热度 / 时间混排。散点地图是一关一关点进去的，顺序错了第一关就会
@@ -9287,6 +9299,146 @@ def check_ds_order(tmp):
         (scatter.cells_of, scatter.node_kind, scatter.is_here,
          scatter.open_story, scatter.time.sleep) = old
     assert n == 1 and calls == ['ST-1'], (n, calls)
+
+
+def check_ds_handoff(tmp):
+    """B93 DS 整图活动：补 DS-TR-1，过完 ST-1 整包交给 MAA（2026-12-02）
+
+    用户口径：「DS 活动我们只需要帮助用户过了 DS-ST-1 就行了，然后 MaaCore
+    内置运行 DS-TR-1、DS-1 到 8 的作业集合」，并特别指出「如果没有
+    DS-TR-1，MAA 的这个作业集会报错」。这条用例钉三件事：
+
+      · ``LAYOUTS['DS']`` 声明了 handoff / chain，OS 没有（S 关仍走单作业模式，
+        MAA 认不出积雪地图）；
+      · 用户只说「DS-1 到 8」时 :func:`skills._pad_chain` 把 DS-TR-1 补到最前
+        面；已经点名了、纯刷理智、OS 的活动都不补；
+      · ``run_scatter(stories_only=True)`` 只调 ``run_stories``，一个关卡都
+        不点、也不开 MaaCore 引擎 —— **这条现在是留给手动过剧情的**（2026-12-02
+        下午用户实测 MAA 自己会点 ST-1，要求先不替他点，但功能别删）；
+      · ``skill_fight`` 的 DS 路由：**只调一次 run_core**，不再先跑一遍剧情，
+        日志里要提醒「开头可能停一分钟」。
+    """
+    _reset_config(tmp)
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import maaplan, scatter, skills
+    import core.stagenav as stagenav
+
+    assert scatter.handoff_of('DS') and scatter.chain_of('DS') == ('TR-1',)
+    assert not scatter.handoff_of('OS') and scatter.chain_of('OS') == ()
+
+    st = ['DS-1', 'DS-2', 'DS-8']
+    pre, added = skills._pad_chain(st, 'copy', lambda *_: None)
+    assert (pre, added) == ('DS', ['DS-TR-1']), (pre, added)
+    assert st[0] == 'DS-TR-1', st
+    assert skills._pad_chain(['DS-TR-1', 'DS-1'], 'copy',
+                             lambda *_: None)[1] == []
+    assert skills._pad_chain(['DS-1'], 'fight', lambda *_: None) == ('', [])
+    assert skills._pad_chain(['OS-S-1'], 'copy', lambda *_: None) == ('', [])
+
+    seen = {'stories': 0, 'open': 0}
+    old = (maaplan._conn_for, maaplan.maa.running_in, scatter.is_here,
+           scatter.run_stories, scatter.cells_of, scatter.open_stage,
+           stagenav.Touch)
+
+    class T:
+        def ready(self):
+            return True, 'adb 正常'
+
+        def shot(self):
+            return b'x'
+
+    maaplan._conn_for = lambda spec: {
+        'adb_path': 'adb', 'address': 'emulator-5554',
+        'config': 'General', 'touch': 'MiniTouch'}
+    maaplan.maa.running_in = lambda d: False
+    stagenav.Touch = lambda *a, **k: T()
+    scatter.is_here = lambda d, p: True
+    scatter.cells_of = lambda d, p: {'ST-1': (1, 2)}
+    scatter.run_stories = lambda t, p, log=None, only=None, rounds=4: (
+        seen.__setitem__('stories', seen['stories'] + 1), 1)[1]
+    scatter.open_stage = lambda *a, **k: (
+        seen.__setitem__('open', seen['open'] + 1), (True, ''))[1]
+    try:
+        r = maaplan.run_scatter({'maaDir': tmp, 'clientType': 'Official',
+                                 'stages': ['DS-TR-1', 'DS-1'],
+                                 'copilotList': []}, stories_only=True)
+    finally:
+        (maaplan._conn_for, maaplan.maa.running_in, scatter.is_here,
+         scatter.run_stories, scatter.cells_of, scatter.open_stage,
+         stagenav.Touch) = old
+    assert r.get('ok') and r.get('went') == 1, r
+    assert seen['stories'] == 1 and seen['open'] == 0, seen
+
+    # 「不用切号」只关 StartUp，导航照做（2026-12-02）：任务表里剔掉 startup，
+    # 但 Copilot 还在——不剔的话用户说「别换号」我们还是跑了一遍开始唤醒
+    cp = [{'filename': os.path.join(tmp, 'a.json'), 'stage_name': 'DS-1'}]
+    seq = maaplan.core_tasks({'tasks': ['startup', 'copilot'],
+                              'copilotList': cp, 'maaDir': tmp}, tmp)
+    assert [t for t, _ in seq] == ['StartUp', 'Copilot'], seq
+    seq = maaplan.core_tasks({'tasks': ['startup', 'copilot'], 'noStartUp': True,
+                              'copilotList': cp, 'maaDir': tmp}, tmp)
+    assert [t for t, _ in seq] == ['Copilot'], seq
+
+    # 路由：整包直接交给 run_core（多作业模式），不再先跑剧情（2026-12-02 下午）
+    calls = []
+    logs = []
+    orig2 = (maaplan.run_scatter, maaplan.run_core, skills._account_file,
+             skills._maa_dir_of, skills._spec_kw, skills._account_name_tail)
+
+    def fake_scatter(spec, tid=None, timeout=None, stories_only=False):
+        calls.append(('scatter', stories_only))
+        return {'ok': True, 'went': 1}
+
+    def fake_core(spec, tid=None, timeout=None):
+        calls.append(('core', [r['stage_name'] for r in spec['copilotList']]))
+        return {'ok': True, 'stage_trail': [], 'stages_failed': [],
+                'chains': [], 'timed_out': False, 'failed_stage': '',
+                'failed_why': '', 'swaps': [], 'paused': '', 'pauseDetail': '',
+                'trained': {}, 'trainSummary': {}, 'stageReport': 'trail'}
+
+    skills._account_file = lambda n: 'a.json'
+    skills._maa_dir_of = lambda f: tmp
+    skills._account_name_tail = lambda f: ''
+    skills._spec_kw = lambda f: {}
+    maaplan.run_scatter = fake_scatter
+    maaplan.run_core = fake_core
+    try:
+        skills.skill_fight({'stages': ['DS-1'], 'mode': 'copy',
+                            'account': 'a.json', 'precheck': False,
+                            'copilotList': [
+                                {'filename': 't.json', 'stage_name': 'DS-TR-1'},
+                                {'filename': 'a.json', 'stage_name': 'DS-1'}]},
+                           lambda m, *a: logs.append(str(m) % a if a else str(m)))
+    finally:
+        (maaplan.run_scatter, maaplan.run_core, skills._account_file,
+         skills._maa_dir_of, skills._spec_kw, skills._account_name_tail) = orig2
+    assert [c[0] for c in calls] == ['core'], calls
+    assert calls[0][1][0] == 'DS-TR-1', calls
+    assert any('一分钟' in x for x in logs), logs        # 提醒用户别急着停
+
+    # 作业集缺 TR-1：宁可报错也不硬跑（用户原话：没有它 MAA 会报错）
+    skills._account_file = lambda n: 'a.json'
+    skills._maa_dir_of = lambda f: tmp
+    skills._account_name_tail = lambda f: ''
+    skills._spec_kw = lambda f: {}
+    maaplan.run_scatter = fake_scatter
+    maaplan.run_core = fake_core
+    calls.clear()
+    try:
+        raised = ''
+        try:
+            skills.skill_fight({'stages': ['DS-1'], 'mode': 'copy',
+                                'account': 'a.json', 'precheck': False,
+                                'copilotList': [
+                                    {'filename': 'a.json',
+                                     'stage_name': 'DS-1'}]},
+                               lambda *_: None)
+        except ValueError as e:
+            raised = str(e)
+    finally:
+        (maaplan.run_scatter, maaplan.run_core, skills._account_file,
+         skills._maa_dir_of, skills._spec_kw, skills._account_name_tail) = orig2
+    assert 'DS-TR-1' in raised and not calls, (raised, calls)
 
 
 def check_plan_env_gate(tmp):
@@ -9666,13 +9818,17 @@ def check_home_before_task(tmp):
     assert skills._home_check_on('navigate', {})
     assert not skills._home_check_on('wakeup', {})     # 它自己就是唤醒
     assert not skills._home_check_on('signin', {})     # 不碰游戏
-    assert not skills._home_check_on('fight', {})      # 默认 noNav 直跑
+    # 2026-12-02 起 fight 默认就走唤醒 + 导航（单号也一样），所以默认要检查
+    assert skills._home_check_on('fight', {})
     assert skills._home_check_on('fight', {'wakeup': True})
-    assert skills._home_check_on('fight', {'navigate': True})
+    # 不用切号 ≠ 不用导航：不跑 StartUp，但仍要 ESC 回主页再导航
+    assert skills._home_check_on('fight', {'noSwitch': True})
+    assert not skills._home_check_on('fight', {'assumeStageList': True})
     # 多账号（switch）/ 用户说已经停在关卡列表 → 都不许把人拖回主页
     assert not skills._home_check_on('sweep', {'switch': True})
     assert not skills._home_check_on('navigate', {'assumeStageList': True})
-    assert not skills._home_check_on('navigate', {'noSwitch': True})
+    # 「不用切号」不等于「不用导航」：不回主页也得先退到主页再导航（2026-12-02）
+    assert skills._home_check_on('navigate', {'noSwitch': True})
 
     def run(home, alive, reach, wake=None):
         """假 Touch 跑一次 ensure_home，返回 (结果, 走了哪几步)"""
@@ -9741,7 +9897,8 @@ def check_home_before_task(tmp):
     how, calls = run(False, True, False, wake=True)
     assert how == 'wakeup' and calls == {'reach': 1, 'wake': 1}, (how, calls)
 
-    # ③ skill_wakeup：单账号在主界面 → 直接返回，不跑 StartUp
+    # ③ skill_wakeup：有切号名就跑开始唤醒切号（2026-12-02）；明确不用切号才
+    #    先看界面、省一次客户端重启
     ran = {'core': 0}
     orig = (skills.ensure_home, skills._account_file, skills._account_name_tail,
             skills._remember_tail, skills._spec_kw, skills._maa_dir_of,
@@ -9762,12 +9919,14 @@ def check_home_before_task(tmp):
         skills._maa_dir_of = lambda f: 'D:/fake-maa'
         maaplan.run_core = fake_core
 
+        # 点名了账号（有切号名）→ 哪怕界面就在主页也要真跑 StartUp 切号：
+        # 主页上登的可能是别人（2026-12-02 用户口径）
         r1 = skills.skill_wakeup({'accountName': '2144'}, lambda *_: None)
-        assert r1['how'] == 'already-home' and ran['core'] == 0, (r1, ran)
-        # 切号（多账号批量盖章）→ 必须真跑 StartUp
-        r2 = skills.skill_wakeup({'accountName': '2144', 'switch': True},
+        assert r1['how'] == 'maa-startup' and ran['core'] == 1, (r1, ran)
+        # 用户明说不用切号 → 只把界面退回主页，不重启客户端
+        r2 = skills.skill_wakeup({'accountName': '2144', 'switch': False},
                                  lambda *_: None)
-        assert r2['how'] == 'maa-startup' and ran['core'] == 1, (r2, ran)
+        assert r2['how'] == 'already-home' and ran['core'] == 1, (r2, ran)
     finally:
         (skills.ensure_home, skills._account_file, skills._account_name_tail,
          skills._remember_tail, skills._spec_kw, skills._maa_dir_of,

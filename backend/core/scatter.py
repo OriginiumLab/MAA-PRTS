@@ -94,6 +94,17 @@ LAYOUTS = {
         # 2026-12-02 用户明确要求：「只需要帮助用户完成 DS-ST-1 剧情关卡，
         # 然后就挂 ST 的作业集合」——别再去点后面可能挂着的剧情节点。
         'story_keys': ('ST-1',),
+        # **过完 ST-1 就把整包交给 MAA**（2026-12-02 用户要求）：
+        # 「DS 活动我们只需要帮助用户过了 DS-ST-1 就行了，然后 MaaCore 内置
+        # 运行 DS-TR-1、DS-1 到 8 的作业集合，MAA 会自动打后面的关卡」。
+        # 单作业模式（一关一点）要求每关都有模板，DS-1~8 现在还没法标；而
+        # MAA 的 Copilot 有活动地图坐标，认得地图上的关卡标签，整包扔给它
+        # 反而更稳。
+        'handoff': True,
+        # 作业集**必须**从这一关开始：TR-1 不打掉，DS-1 在地图上还是灰的，
+        # MAA 的第一行就导航失败、整条任务链报错（用户 2026-12-02 原话：
+        # 「如果没有 DS-TR-1，MAA 的这个作业集会报错」）。用户没点名也补上。
+        'chain': ('TR-1',),
         # 详情页（剧情关右侧那块 REC 卡片）
         'story': 'DSstory.png',     # 「开始剧情」
         'start': 'DSstart.png',     # 「开始行动」（战斗关，12/9 开放后才有）
@@ -154,6 +165,23 @@ def _hit(data, name, roi=None):
 
 def layout_of(prefix):
     return LAYOUTS.get(str(prefix or '').upper())
+
+
+def handoff_of(prefix):
+    """这个活动过完剧情就能整包交给 MAA 吗（``LAYOUTS[...]['handoff']``）
+
+    DS 是整屏散点地图，MAA 认得地图上的关卡标签（``Copilot@ClickStageName``
+    会 OCR 到「DS-1」那行字），所以不用我们一关一关点。OS 的 S 关仍然要
+    单作业模式（MAA 认不出积雪地图），别把它一起改了。
+    """
+    lay = layout_of(prefix)
+    return bool(lay and lay.get('handoff'))
+
+
+def chain_of(prefix):
+    """交给 MAA 的作业集必须从哪几关开始（解锁链，按顺序）"""
+    lay = layout_of(prefix) or {}
+    return tuple(str(k) for k in (lay.get('chain') or ()))
 
 
 def has(stage_code):

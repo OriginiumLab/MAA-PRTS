@@ -568,9 +568,13 @@ def skill_wakeup(params, log, tid=None):
     后 4 位如 5505，也可以给前 3 位 + 后 4 位如 157****3635）；没给就用 adb
     直连重启（快，且登录页/START 页/弹窗都能自己处理——stagenav.restart_app）。
 
-    **默认先看界面**（2026-11-26）：已经在主界面就直接返回，停在关卡列表 /
-    基建就按返回键走回来——都不重启客户端。只有游戏没开、走不回去，或者
-    调用方明确要求切号（``switch=true``，多账号批量自动带）才跑 StartUp。
+    **有切号名就直接开始唤醒切号**（2026-12-02 用户口径：「用户如果指定了账号，
+    单账号、多账号都算，则也需要运行 MAA 的自动唤醒 + 切号名称，进入主页」）。
+    界面停在主页**不代表**登的是目标那个号，所以不再「在家就跳过」。
+
+    只有两种情况下才走「先看界面、不重启客户端」（2026-11-26 的老优化）：
+    压根没有切号名（不知道怎么切），或者调用方明确说不用切号
+    （``switch=false`` / ``noSwitch=true``）——那时按返回键 / ESC 退回主页。
     """
     file = _account_file(params.get('account') or '')
     given = (params.get('accountName') or params.get('tail') or '').strip()
@@ -590,7 +594,12 @@ def skill_wakeup(params, log, tid=None):
     # 是目标那个号，跳过 StartUp 会让第二个号在第一个号的账号上跑。
     # 助手在用户亲口说「切到 X 号」时也会带 switch=true。
     must_switch = _flag(params.get('switch')) or _flag(params.get('force'))
-    if not must_switch:
+    _sw = params.get('switch')
+    # 明确说了「不用切号」：switch=false / noSwitch=true。注意「没传」不等于
+    # 「传了 false」——`_flag(None)` 也是 False，得先把「没传」排掉。
+    no_switch = ((_sw is not None and _sw != '' and not _flag(_sw))
+                 or _flag(params.get('noSwitch')))
+    if not must_switch and (no_switch or not tail):
         try:
             r = ensure_home(file, log, tid, tail=tail)
         except Exception as e:                  # noqa: BLE001 检查失败就退回老路
@@ -1098,6 +1107,42 @@ def _select_ops(stages, file, log, raid='auto', wants=None, fixed=None,
     return picks, pool
 
 
+def _pad_chain(stages, mode, log):
+    """整图活动补解锁链 → ``(活动前缀, 补进来的关)``
+
+    DS 的关卡散在活动地图上（「美梦时间」的珍珠链），MAA 的 Copilot 认得地图
+    上的关卡标签，所以整包交给它比我们一关一关点稳得多。但**作业集必须从
+    TR-1 开始**：TR-1 不打掉，DS-1 在地图上还是灰的，MAA 的第一行就导航失败、
+    整条任务链报错（用户 2026-12-02 原话：「如果没有 DS-TR-1，MAA 的这个作业
+    集会报错」）。
+
+    用户说「挂 DS-1 到 8」时不会提 TR-1，所以这里替他补上，并在日志里说明为
+    什么多了一关。已有就不重复补；``mode='fight'``（纯刷理智，没有作业集）
+    和 OS 那种只把 S 关浮在图上、其余关照常在列表里的活动都不补。
+    """
+    if mode != 'copy' or not stages:
+        return '', []
+    from . import eventnav
+    from . import scatter as _sc
+    pre = eventnav.prefix_of(str(stages[0]))
+    if not _sc.handoff_of(pre):
+        return '', []
+    have = {str(x).upper() for x in stages}
+    added = []
+    for key in _sc.chain_of(pre):
+        code = '%s-%s' % (pre, key)
+        if code.upper() in have:
+            continue
+        stages.insert(0, code)
+        have.add(code.upper())
+        added.append(code)
+    if added:
+        log('补解锁链：%s（不打掉它，后面的关在地图上还没解锁，MAA 的作业集'
+            '第一行就会报错）' % '、'.join(added))
+    log('%s 是整图活动：整包交给 MAA 的作业集，它自己在地图上点关卡' % pre)
+    return pre, added
+
+
 def _tidy_stage_list(stages, asked, log):
     """预检后的名单核对：只留「用户点名的关 + 游戏内前置关」
 
@@ -1181,8 +1226,8 @@ def _prepare_ops(stages, file, log, raid='auto', wants=None, fixed=None,
     return rows, retry, sorted(a for a in asked if a and a not in got)
 
 
-@skill("fight", "自动战斗：预检练度/前置 → 编队/借人/开打（失败自动换作业）",
-       needs_game=True, aliases=("战斗",))
+@skill("fight", "自动战斗：默认唤醒+切号+导航 → 预检练度/前置 → 编队/借人/"
+                 "开打（失败自动换作业）", needs_game=True, aliases=("战斗",))
 def skill_fight(params, log, tid=None):
     """skill 5：自动战斗——开打前预检 / 编队 / 借助战 / 吃理智药 / 开打
 
@@ -1201,9 +1246,10 @@ def skill_fight(params, log, tid=None):
     一遍。确实没解锁、要一起补时传 ``autoPrereq=true``（或 'auto' = 只补
     EX/S/MO 的前置）；补进来的前置关**只打普通**（打通就解锁，不打突袭）。
 
-    **默认不唤醒、不导航**（noNav 直跑）：调用前界面在哪，Copilot 就从哪
-    接手（当期活动 MAA 自己认路；老活动请先用 navigate skill 或手动到位）。
-    用户明确要「连唤醒/导航一起」时传 wakeup=true 才走全套。
+    **默认走「开始唤醒 + 切号 → 导航 → 开打」全套**（2026-12-02 用户口径：
+    指定了账号就该走 MAA 的自动唤醒切号回主页）。只有用户明说「不用切号 /
+    直接跑 / 我已经在关卡列表」时才直跑：传 ``assumeStageList`` / ``noSwitch``
+    / ``noNav``，或 ``wakeup=false``。
 
     **突袭（raid）**：``raid='auto'``（默认）**只打普通**；``raid='raid'`` 只
     打突袭；``raid='both'`` 普通+突袭两条（还没通关、要一次打通用）。
@@ -1244,12 +1290,23 @@ def skill_fight(params, log, tid=None):
     tail = (params.get('accountName') or params.get('tail')
             or _account_name_tail(file) or '').strip()
     cop = params.get('copilot') or {}
-    # wakeup/navigate 显式给了才走全套；默认直跑（2026-11-17 用户要求）。
-    # 例外（2026-11-22）：assumeStageList / noSwitch 明确要求直跑时，即使上层
-    # 补了 wakeup 也不走导航——用户亲口说「我已经在关卡列表 / 别切号」优先。
-    assume_list = bool(params.get('assumeStageList') or params.get('noSwitch'))
-    with_nav = bool(params.get('wakeup') or params.get('navigate')) \
-        and not assume_list
+    # **默认走「开始唤醒 + 切号 → 导航 → 开打」全套**（2026-12-02 用户口径）：
+    # 「用户指定了账号（单账号、多账号都算），也需要运行 MAA 的自动唤醒 + 切号
+    # 名称，进入主页；如果用户指定不需要切号，则可以不开启自动唤醒」。
+    # 以前这里是「显式传 wakeup 才走全套」，助手忘一次就变成「界面停在哪就在
+    # 哪开打」——打到别人号上、或者在地图上瞎点（2026-11-24 / 12-02 都报过）。
+    # 这里要分清两件事（2026-12-02 用户口径）：
+    #   noSwitch       不用切号 → **不跑 StartUp**，但还是要 ESC 回主页 + 导航
+    #   assumeStageList 人已经在关卡列表 → 连导航都不做，原地开打
+    # 以前两者混成一个 assume_list，用户说「不用切号」就变成「连导航都不做」，
+    # 于是 Copilot 在不知道什么界面上瞎点。
+    assume_list = bool(params.get('assumeStageList') or params.get('noNav')
+                       or params.get('direct'))
+    no_switch = bool(params.get('noSwitch'))
+    _wk = params.get('wakeup')
+    _off = (_wk is False) or (isinstance(_wk, str)
+                              and _wk.strip().lower() in ('false', '0', 'no', 'off'))
+    with_nav = not assume_list and not _off
 
     # ---- 开打前预检：能打哪几关、哪几关打不了、为什么 ----
     # 用户点名的关（预检会往里补前置关，比对时要用原样的这一份）
@@ -1301,6 +1358,16 @@ def skill_fight(params, log, tid=None):
     # ---- 关卡名单核对：只能比用户点名的多「前置关」，不能冒出别的编号 ----
     stages = _tidy_stage_list(stages, asked, log)
 
+    # ---- DS 这类「整图活动」：补上解锁链，然后把整包交给 MAA ----
+    # 2026-12-02 用户口径（当天下午改过一次，以这版为准）：**不替他点剧情关**，
+    # 导航到位就把 TR-1 + 点名的关整包交给 MaaCore 的作业集，MAA 自己在地图上
+    # 点关卡（DS-ST-1 没过它也会自己点过去，只是开头可能停一分钟左右，用户
+    # 实测后要求「先不帮用户手动点了」）。
+    # **作业集必须从 TR-1 开始**：TR-1 不打掉，DS-1 在地图上还是灰的，MAA 的
+    # 第一行就导航失败、整条任务链报错（用户原话：「如果没有 DS-TR-1，MAA 的
+    # 这个作业集会报错」）。所以用户没点名也补上，并在日志里说明为什么多一关。
+    handoff_pre, chain_added = _pad_chain(stages, mode, log)
+
     # 没让补前置时提醒一句：EX-3 / S-4 这类在游戏里要先通前面的关，点不开
     # 关卡时用户能对上原因（不自动补，是因为默认「点名的关就是全部」）
     if not with_pre:
@@ -1344,6 +1411,9 @@ def skill_fight(params, log, tid=None):
         'accountName': tail,
         'maaDir': _maa_dir_of(file),
         'noNav': not with_nav,
+        # 不用切号：StartUp 整个不排（MaaCore 会自己走 NavigateToStage），
+        # 但导航照做（上面的 with_nav 还是 True）
+        'noStartUp': no_switch and with_nav,
         'storyMode': story_mode,
         'copilot': {
             'formation': cop.get('formation', True),        # 自动编队
@@ -1439,7 +1509,31 @@ def skill_fight(params, log, tid=None):
     use_scatter = bool(mode == 'copy' and stages
                        and all(scatter.has(x) and scatter.cell_key(x)
                                for x in stages))
-    if use_scatter:
+    if use_scatter and handoff_pre:
+        # 整图活动（DS）：地图上的关我们一关都点不出来，直接把**整个作业集**
+        # 交给 MAA——它自己 NavigateToStage + ClickStageName，认得珍珠链上的
+        # 关卡标签。2026-12-02 用户实测：DS-ST-1 没过它也会自己点过去（开头
+        # 可能停一分钟左右），所以**不再替他点剧情关**——那套手动过剧情的代码
+        # 留着（scatter.run_stories / run_scatter(stories_only=True)），以后
+        # 要「先帮我把 ST-1 点过去」直接调，别删。
+        # 这里只做两件事：确认作业集里真有解锁链（缺 TR-1 整链会报错），
+        # 然后整包扔给 MAA。
+        got = {str(x.get('stage_name') or '').upper()
+               for x in (spec.get('copilotList') or [])}
+        miss = [c for c in chain_added if c.upper() not in got]
+        if miss:
+            raise ValueError(
+                '作业站没有 %s 的作业，这一关不打掉后面的关在地图上还没解锁，'
+                'MAA 的作业集会直接报错。请先手动打过它，或换一份带 %s 的作业'
+                % ('、'.join(miss), miss[0]))
+        log('整图活动：整包交给 MAA 的作业集（多作业模式：%s）'
+            % '、'.join(str(x.get('stage_name')) for x in
+                        (spec.get('copilotList') or [])))
+        log('提醒：DS-ST-1 还没过的话，MAA 会自己在剧情上点过去，开头可能停'
+            '一分钟左右，别急着停任务')
+        r = maaplan.run_core(spec, tid=tid,
+                             timeout=params.get('timeout') or 2 * 60 * 60)
+    elif use_scatter:
         log('这些是散点关卡（不在关卡列表里），走单作业模式：一关一关点进去打')
         r = maaplan.run_scatter(spec, tid=tid,
                                 timeout=params.get('timeout') or 2 * 60 * 60)
@@ -2082,6 +2176,7 @@ def _run_fight_batch(batch, params, file, log, done):
     log('—— 自动战斗 %s ——' % ' '.join(batch))
     r = skill_fight({'stages': batch, 'account': file,
                      'mode': params.get('mode') or 'copy',
+                     'noNav': True,          # 导航已经由上面做过
                      'accountName': params.get('accountName')}, log)
     done.extend(r.get('stages') or [])
     # 打不了就停，别把后面的批次继续排下去：周目是按解锁顺序走的，这一关
@@ -2473,7 +2568,11 @@ def _norm_steps(steps):
 
 
 def _nav_first(step_list, many):
-    """多账号时把 ``fight`` 改成「先唤醒 + 导航」再打
+    """把 ``fight`` 改成「先唤醒 + 导航」再打（单号也一样，2026-12-02 起）
+
+    用户原话：「用户如果指定了账号（单账号、多账号都算），则也需要运行 MAA
+    的自动唤醒 + 切号名称，进入主页」。以前只有多账号才补，单号靠助手自己
+    记得传 wakeup；忘一次就打到界面上那个号身上。
 
     用户 2026-11-22 的口径：只要不是只跑一个号，界面停在哪根本无从判断
     （上一个号可能停在关卡列表、主页、基建、甚至结算页），**默认走导航**。
@@ -2482,8 +2581,6 @@ def _nav_first(step_list, many):
       - ``assumeStageList``：用户说自己已经停在关卡列表了
       - ``noSwitch``：用户说不要切号、直接开始
     """
-    if not many:
-        return step_list
     out = []
     for name, p in step_list:
         if name == 'fight' and not p.get('assumeStageList') \
@@ -2939,9 +3036,10 @@ _NEEDS_GAME = frozenset(s.name for s in REGISTRY.values() if s.needs_game)
 #: 单账号任务开跑前要做「界面检查」的 skill（2026-11-26 用户要求）：
 #: 先从当前页面收回主界面，再让 skill 自己导航——省掉一遍完整的自动唤醒。
 #:
-#: 不在表里的三条各有原因：``wakeup`` 自己就是唤醒；``signin`` 不碰游戏；
-#: ``fight`` 默认 noNav 直跑（用户可能正停在关卡列表，硬拉回主页反而把它弄坏），
-#: 只有显式带了 ``wakeup`` / ``navigate`` 才检查（见 :func:`_home_check_on`）。
+#: 不在表里的两条各有原因：``wakeup`` 自己就是唤醒；``signin`` 不碰游戏。
+#: ``fight`` 2026-12-02 起默认也走唤醒 + 导航，所以默认要检查；只有用户明说
+#: 「已经在关卡列表 / 直接跑」（``assumeStageList`` / ``noNav``）才跳过
+#: （见 :func:`_home_check_on`）。
 _HOME_CHECKED = frozenset(('navigate', 'sweep', 'weekly', 'train',
                            'claim', 'tool', 'difficulty', 'skip_story', 'fight'))
 
@@ -2958,11 +3056,16 @@ def _home_check_on(name, params):
     p = params or {}
     if _flag(p.get('switch')):
         return False
-    if p.get('assumeStageList') or p.get('noSwitch') or p.get('direct'):
+    if p.get('assumeStageList') or p.get('direct'):
         return False
+    if p.get('noSwitch'):
+        # 不用切号 ≠ 不用导航（2026-12-02）：不跑 StartUp，但要用返回键 / ESC
+        # 一路退回主页，再让 skill 自己导航过去
+        return True
     if name == 'fight':
-        # fight 默认直跑：只有它自己要去导航时，主页才是必需的前置
-        return bool(p.get('wakeup') or p.get('navigate'))
+        # 2026-12-02 起 fight 默认就走唤醒 + 导航（见 skill_fight 的 with_nav），
+        # 所以默认要做界面检查；只有它被明确要求直跑时才不做。
+        return not (p.get('wakeup') is False or p.get('noNav'))
     return True
 
 
