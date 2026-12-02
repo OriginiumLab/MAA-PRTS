@@ -1101,3 +1101,20 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 另外 B79 的断言跟着新口径改了三处：`fight` 默认要做界面检查、`_nav_first`
 单账号也补 `wakeup + navigate`、`noSwitch` 仍要回主页（只有 `assumeStageList`
 才是原地开打）。
+
+### B94 同名代号取最新活动 / 作业按推图排序 / 暂停真能停（2026-12-02 晚）
+
+用户真机报的三件事，根因各不相同：
+
+- 「挂完教程关不是挂 DS-1，而是 DS-3」+「助手说 DS 的前置是 DP-6」：
+  `stageplan.stage_index()` 用 `setdefault`，同名代号留下老活动 act1dp 的
+  `DS-1`，flow / chain 全按老活动算。用例钉住 `row_of('DS-1')` 是
+  `act56side_01`、`prereq_codes('DS-1')` 里没有 `DP-*`、`expand()` 出来是
+  `DS-TR-1 → DS-1 → DS-2 → DS-3 → DS-8`；外加 `scatter.sort_codes()` 乱序输入
+  也排成推图顺序。
+- 「按了暂停，作业集还在一直翻 DS-3」：MAA 多作业链会把「被停」当成「这份
+  作业不行」换下一份。用例用假引擎钉住 `_wait_run` 看到 `eng.stopped` 时
+  **立刻返回 False 且补一刀 `stop()`**，不许再 `wait()`。
+- 顺带修掉 `run_core` 内部导航用 `eng.stop()` 把 `stopped` 永久置脏的坑：
+  断言 `soft_stop()` 不置位、`stop(external=True)` 才置位，且 `run_core` 源码里
+  必须出现 `eng.soft_stop()`。
