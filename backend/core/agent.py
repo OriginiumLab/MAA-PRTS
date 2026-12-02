@@ -1819,19 +1819,39 @@ def _confirm_text(plan):
     return '\n'.join(lines)
 
 
-def _guard(session, action, args, summary, force=False):
+#: 同一次高危操作点过确认之后，这么久（秒）之内重试不再弹卡。
+#: 30 分钟够覆盖「失败 → 重试 → 换账号再来」这一整轮；黄票商店每次刷新只能
+#: 买一轮，所以窗口内重复调用本身也是空跑，不存在多点一次的风险。
+_CONFIRM_TTL = 1800
+
+
+def _guard(session, action, args, summary, force=False, key=''):
     """写操作的闸门：autoApply 关着就停下来等用户点确认
 
     ``force=True`` 用在高危动作上（黄票商店一次 258 张黄票）：**不看
     autoApply**，一定要用户亲手点一次。确认重入带 ``_confirmed``，调用方
     自己判断，别在这里再拦一遍。
+
+    ``key`` 是「这件事」的指纹（不带账号/模拟器）。同一个 key 点过一次确认
+    之后，``_CONFIRM_TTL`` 内的重试**不再弹卡**——用户 2026-12-02 报「黄票
+    商店要反复点确定，后面一次没有确定按钮，根本没法挂」：跑失败了模型自己
+    重试、换个账号再来一遍，每次都摆一张新卡，最后那张落在已经结束的回合里
+    连按钮都没有。既然确认卡上写着「确认后立刻开跑，不会再问第二次」，那就
+    真的要按这条来。
     """
     if not force and settings.load().get('agent', {}).get('autoApply'):
         return None
+    if force and session is not None:
+        k = key or ('%s|%s' % (action, repr(args)))
+        was = (getattr(session, 'approved', None) or {}).get(k) or 0
+        if was and time.time() - was < _CONFIRM_TTL:
+            return None
     if session is None:
         return {'need_confirm': True, 'summary': summary,
                 'note': '需要用户确认后才能写入'}
-    session.pending = {'action': action, 'args': args, 'summary': summary}
+    session.pending = {'action': action, 'args': args, 'summary': summary,
+                       'guard_key': (key or ('%s|%s' % (action, repr(args))))
+                       if force else ''}
     return {'need_confirm': True, 'summary': summary,
             'note': '已经把方案摆出来了，等用户在界面上点「确认执行」'}
 
@@ -2041,7 +2061,8 @@ def _tool_skill_tool(args, session=None):
         summary = ('%s · %s\n%s\n确认后立刻开跑，不会再问第二次。'
                    % (ent.get('name'), who, ent.get('risk') or ''))
         blocked = _guard(session, 'skill_tool', dict(args, _confirmed=True),
-                         summary, force=True)
+                         summary, force=True,
+                         key='risky:%s' % (ent.get('name') or ''))
         if blocked:
             return blocked
     if args.get('_confirmed'):
@@ -2138,7 +2159,10 @@ def _tool_run_steps(args, session=None):
                'names': {r['file']: r['accountName'] for r in rows},
                'emulators': emus, 'switchAccount': sw}
     blocked = _guard(session, 'run_steps', dict(payload, _confirmed=True), summary,
-                     force=bool(risky))
+                     force=bool(risky),
+                     # 认「哪个高危工具」，不认账号/模拟器：同一批里换号重试、
+                     # 或者分成两次调用，都算用户点过的那一次。
+                     key='risky:%s' % '、'.join(sorted({n for _f, n, _r in risky})))
     if blocked:
         return blocked
     tid = skills.run_batch(payload['accounts'], steps, names=payload['names'],
@@ -2737,6 +2761,8 @@ class Session:
         self.events = []
         self.pending = None
         self.pending_call = None
+        #: 高危操作确认过的指纹 → 时间戳（见 _guard / _CONFIRM_TTL）
+        self.approved = {}
         self.running = False
         self.thread = None
         self.created = time.time()
@@ -2986,6 +3012,15 @@ def _run_pending(s):
         pend = s.pending or {}
         action, args = pend.get('action'), pend.get('args') or {}
         s.push('say', text='好，开始执行…')
+        gk = pend.get('guard_key') or ''
+        if gk:
+            # 先记账再执行：这次就算失败，用户也已经点过头了，模型重试时不该
+            # 再摆一张卡（见 _CONFIRM_TTL）。只留最近 20 条，别越攒越多。
+            appr = dict(getattr(s, 'approved', None) or {})
+            appr[gk] = time.time()
+            if len(appr) > 20:
+                appr = dict(sorted(appr.items(), key=lambda kv: kv[1])[-20:])
+            s.approved = appr
         fn = _WRITE_HANDLERS.get(action)
         if not fn:
             s.push('error', text='不认识的操作：%s' % action)

@@ -1,26 +1,26 @@
 {
-  "generatedAt": "2026-11-05T19:09:34Z",
+  "generatedAt": "2026-12-01T05:16:32Z",
   "packs": {
     "arknights": {
       "counts": {
-        "activities": 325,
-        "chars": 469,
-        "equips": 924,
-        "skills": 1846,
-        "stages": 3647,
+        "activities": 328,
+        "chars": 470,
+        "equips": 926,
+        "skills": 1911,
+        "stages": 3671,
         "subProfessions": 73,
-        "zones": 492
+        "zones": 499
       },
       "file": "arknights.json",
-      "fingerprint": "28b2db93",
-      "sha256": "f3b9745d259731d952b0eae75cf5cfba3a0cdb44224ca6d3aeb3f365ca8e18f3",
-      "size": 599723,
+      "fingerprint": "5edb8dd6",
+      "sha256": "168f43f7f43e94dd92d5492c9c64c217b36724017ef1c5598e7d8710d2a5632c",
+      "size": 628139,
       "urls": [
-        "https://cdn.jsdelivr.net/gh/OriginiumLab/MAA-PRTS@pack-data/resources/arknights.json?v=28b2db93",
-        "https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/arknights.json?v=28b2db93",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/arknights.json?v=28b2db93"
+        "https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/arknights.json?v=5edb8dd6",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/arknights.json?v=5edb8dd6",
+        "https://cdn.jsdelivr.net/gh/OriginiumLab/MAA-PRTS@pack-data/resources/arknights.json?v=5edb8dd6"
       ],
-      "version": "2026.10.29"
+      "version": "2026.11.13"
     },
     "paradox": {
       "counts": {
@@ -28,21 +28,21 @@
       },
       "file": "paradox.json",
       "fingerprint": "aabace29",
-      "sha256": "3dd1ba833c450707fb258b99dcde3ccb9e1f54acc342150dcbbf4e605b8ae42c",
+      "sha256": "bf9583464b6a8b6bed66f98551de53108af554b78d3ad63d8c6f69e7de7b423e",
       "size": 37035,
       "urls": [
-        "https://cdn.jsdelivr.net/gh/OriginiumLab/MAA-PRTS@pack-data/resources/paradox.json?v=aabace29",
         "https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/paradox.json?v=aabace29",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/paradox.json?v=aabace29"
+        "https://gh-proxy.com/https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/paradox.json?v=aabace29",
+        "https://cdn.jsdelivr.net/gh/OriginiumLab/MAA-PRTS@pack-data/resources/paradox.json?v=aabace29"
       ],
-      "version": "26-10-29-15-36-11-33649006"
+      "version": "26-11-13-06-37-23-89286612"
     }
   },
   "schema": 1,
   "source": {
-    "commit": "6e5c0541299ef0261bc23de7cf8a03c3ba1aec6b",
-    "commitTime": "2026-11-05T19:09:34Z",
-    "gameVersion": "26-10-29-15-36-11-33649006",
+    "commit": "cb8076af6e3bfa6323373e7cfb049f5f6a51296a",
+    "commitTime": "2026-12-01T05:16:32Z",
+    "gameVersion": "26-11-13-06-37-23-89286612",
     "repo": "yuanyan3060/ArknightsGameResource"
   }
 }
