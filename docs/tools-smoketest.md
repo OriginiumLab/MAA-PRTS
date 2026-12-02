@@ -1069,7 +1069,7 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 - 源码里两处 `key='risky:%s'` 和 `_run_pending` 的 `s.approved = appr` 都在
   （少一处指纹就永远不生效，且很难在运行时看出来）。
 
-### B92 DS 作业按推图顺序跑 / 只替用户过 ST-1（2026-12-02）
+### B92 DS 作业按推图顺序跑 / 剧情只点 ST-1（2026-12-02）
 
 用户截图里搜活动名，作业站返回的关卡是 DS-7、DS-8、DS-6…DS-1、DS-2（接口按
 热度 / 时间混排）。散点地图是一关一关点进去的，顺序错了第一关就去点还没解锁的
@@ -1079,3 +1079,25 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 - `LAYOUTS['DS']['story_keys']` 只有 `('ST-1',)`，`run_stories(only=...)` 在图上
   同时挂着两个剧情节点时也只点 ST-1（用假 touch + 替换识别函数验证调用次数）；
 - `resources.stage_by_code('DS-7')` 能查到资源行（有关卡名和 flow 位置才排得出顺序）。
+
+### B93 DS 整图活动：补 DS-TR-1，整包交给 MAA（2026-12-02）
+
+用户口径（当天改过两次，以傍晚那版为准）：「确定导航到指定界面，直接运行作业集
+就行 DS-TR-1、DS-1 到 8……先不帮用户手动点了，但是我们手动点剧情关卡的功能
+别删了」，并特别指出「如果没有 DS-TR-1，MAA 的这个作业集会报错」。这条用例钉
+五件事：
+
+- `LAYOUTS['DS']` 声明 `handoff` / `chain`，OS 没有（S 关仍走单作业模式，
+  MAA 认不出积雪地图）；
+- `skills._pad_chain()` 把 `DS-TR-1` 补到最前面；已经点名了、`mode='fight'`、
+  OS 的活动都不补；
+- `skill_fight` 的 DS 路由**只调一次 `run_core`**（`run_scatter` 一次都不许
+  调），日志里要出现「一分钟」那句提醒；
+- `run_scatter(stories_only=True)` 只调 `run_stories`，一个关卡都不点
+  （`open_stage` 调用次数必须为 0）——**功能保留**，作为以后手动过剧情的入口；
+- `core_tasks` 在 `noStartUp` 时把 `StartUp` 从任务表剔掉（用户说「不用切号」
+  时不能还跑一遍开始唤醒），但 `Copilot` 还在——导航照做。
+
+另外 B79 的断言跟着新口径改了三处：`fight` 默认要做界面检查、`_nav_first`
+单账号也补 `wakeup + navigate`、`noSwitch` 仍要回主页（只有 `assumeStageList`
+才是原地开打）。
