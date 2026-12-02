@@ -1139,7 +1139,7 @@ def _pad_chain(stages, mode, log):
     if added:
         log('补解锁链：%s（不打掉它，后面的关在地图上还没解锁，MAA 的作业集'
             '第一行就会报错）' % '、'.join(added))
-    log('%s 是整图活动：只替用户过剧情关，剩下的交给 MAA 的作业集' % pre)
+    log('%s 是整图活动：整包交给 MAA 的作业集，它自己在地图上点关卡' % pre)
     return pre, added
 
 
@@ -1359,11 +1359,13 @@ def skill_fight(params, log, tid=None):
     stages = _tidy_stage_list(stages, asked, log)
 
     # ---- DS 这类「整图活动」：补上解锁链，然后把整包交给 MAA ----
-    # 2026-12-02 用户口径：DS 只需要帮忙过 DS-ST-1，后面的 DS-TR-1 / DS-1~8
-    # 交给 MaaCore 的作业集自己跑。**作业集必须从 TR-1 开始**：TR-1 不打掉，
-    # DS-1 在地图上还是灰的，MAA 的第一行就导航失败、整条任务链报错
-    # （用户原话：「如果没有 DS-TR-1，MAA 的这个作业集会报错」）。
-    # 所以用户没点名也补上，并在日志里说清楚为什么多了一关。
+    # 2026-12-02 用户口径（当天下午改过一次，以这版为准）：**不替他点剧情关**，
+    # 导航到位就把 TR-1 + 点名的关整包交给 MaaCore 的作业集，MAA 自己在地图上
+    # 点关卡（DS-ST-1 没过它也会自己点过去，只是开头可能停一分钟左右，用户
+    # 实测后要求「先不帮用户手动点了」）。
+    # **作业集必须从 TR-1 开始**：TR-1 不打掉，DS-1 在地图上还是灰的，MAA 的
+    # 第一行就导航失败、整条任务链报错（用户原话：「如果没有 DS-TR-1，MAA 的
+    # 这个作业集会报错」）。所以用户没点名也补上，并在日志里说明为什么多一关。
     handoff_pre, chain_added = _pad_chain(stages, mode, log)
 
     # 没让补前置时提醒一句：EX-3 / S-4 这类在游戏里要先通前面的关，点不开
@@ -1508,10 +1510,14 @@ def skill_fight(params, log, tid=None):
                        and all(scatter.has(x) and scatter.cell_key(x)
                                for x in stages))
     if use_scatter and handoff_pre:
-        # 整图活动（DS）：先过 ST-1 解锁地图，再把**整个作业集**交给 MAA。
-        # 不逐关点：单作业模式要求每关都有模板，DS-1~8 现在标不出来；而 MAA
-        # 的 Copilot 认得地图上的关卡标签，整包扔给它反而更稳（2026-12-02
-        # 用户要求：「过完 DS-ST-1 就让 MaaCore 内置跑 TR-1 / DS-1~8」）。
+        # 整图活动（DS）：地图上的关我们一关都点不出来，直接把**整个作业集**
+        # 交给 MAA——它自己 NavigateToStage + ClickStageName，认得珍珠链上的
+        # 关卡标签。2026-12-02 用户实测：DS-ST-1 没过它也会自己点过去（开头
+        # 可能停一分钟左右），所以**不再替他点剧情关**——那套手动过剧情的代码
+        # 留着（scatter.run_stories / run_scatter(stories_only=True)），以后
+        # 要「先帮我把 ST-1 点过去」直接调，别删。
+        # 这里只做两件事：确认作业集里真有解锁链（缺 TR-1 整链会报错），
+        # 然后整包扔给 MAA。
         got = {str(x.get('stage_name') or '').upper()
                for x in (spec.get('copilotList') or [])}
         miss = [c for c in chain_added if c.upper() not in got]
@@ -1520,23 +1526,13 @@ def skill_fight(params, log, tid=None):
                 '作业站没有 %s 的作业，这一关不打掉后面的关在地图上还没解锁，'
                 'MAA 的作业集会直接报错。请先手动打过它，或换一份带 %s 的作业'
                 % ('、'.join(miss), miss[0]))
-        log('先过剧情关解锁地图，然后整包交给 MAA（多作业模式：%s）'
+        log('整图活动：整包交给 MAA 的作业集（多作业模式：%s）'
             % '、'.join(str(x.get('stage_name')) for x in
                         (spec.get('copilotList') or [])))
-        pre_r = maaplan.run_scatter(spec, tid=tid,
-                                    timeout=params.get('timeout') or 2 * 60 * 60,
-                                    stories_only=True)
-        if pre_r.get('error'):
-            raise RuntimeError('过剧情关没成功：%s（后面的关还没解锁，先不排'
-                               '作业集）' % pre_r.get('error'))
-        if with_nav:
-            # 过完剧情界面停在地图上，MaaCore 的作业集要从开始唤醒重新走一遍
-            # （它自己 NavigateToStage：从主页 → 活动 → 关卡标签），这条是
-            # MAA GUI 里跑通的那条路，不要省
-            log('剧情过完，重新走一遍开始唤醒 + 作业集')
+        log('提醒：DS-ST-1 还没过的话，MAA 会自己在剧情上点过去，开头可能停'
+            '一分钟左右，别急着停任务')
         r = maaplan.run_core(spec, tid=tid,
                              timeout=params.get('timeout') or 2 * 60 * 60)
-        r['stories_done'] = pre_r.get('went') or 0
     elif use_scatter:
         log('这些是散点关卡（不在关卡列表里），走单作业模式：一关一关点进去打')
         r = maaplan.run_scatter(spec, tid=tid,

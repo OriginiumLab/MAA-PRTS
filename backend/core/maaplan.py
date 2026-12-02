@@ -1304,7 +1304,10 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
 
     ``stories_only=True`` 时只做前半段：导航到活动地图 → 把剧情关过掉
     （``LAYOUTS[...]['story_keys']``）→ 立刻返回，一个战斗关都不点。
-    给 DS 这种「过完 ST-1 就整包交给 MAA」的活动用（见 :func:`run_story_pass`）。
+
+    这条分支**现在默认不走**（2026-12-02 用户实测 DS-ST-1 没过、MAA 的作业集
+    也会自己点过去，只是开头停一分钟，所以改成整包直接交 MAA）。代码留着：
+    以后要让助手「先帮我把 ST-1 点过去」直接调它，别删。
 
     和 :func:`run_core` 唯一的区别：作业不是「整队排给 MAA 让它自己找关」，而是
     我们自己点到干员编队页、一关排一个 Copilot 任务。原因见 :mod:`scatter`：

@@ -8342,8 +8342,10 @@ def check_multi_account_wake(tmp):
          第一步是 sweep 不重复补；补的时候不许改动传进来的原列表；
       3. 接线：run_steps 暴露 switchAccount、``_tool_run_steps`` 真的把它传给
          run_batch（写成 ``switch=sw``，别接一半又丢掉）、SYSTEM 里有这条硬规矩；
-      4. 引导卡片：第一条还是「你可以帮我干什么？」，并且有 TL 商店清空那条
-         （黑名单正好三样，且不含龙门币——用户点名的那三样）。
+      4. 引导卡片：第一条还是「你可以帮我干什么？」，并且有 DS 作业集那条
+         （DS-TR-1 + DS-1 到 8）和「清空 OS 商店」那条（黑名单正好三样，且不含
+         龙门币——用户 2026-12-02 原话「四样去掉龙门币」）；OS 的关卡入口
+         （OS-1~10 / OS-EX / OS-S）跟着活动一起下线，一条都不许留。
     """
     from core import skills, agent
 
@@ -8398,12 +8400,17 @@ def check_multi_account_wake(tmp):
     block = js.split('const CHAT_STARTERS = [', 1)[1].split('];', 1)[0]
     first = block.split('[', 1)[1].split(']', 1)[0]
     assert '你可以帮我干什么' in first, first
+    assert [x for x in block.split('\n')
+            if '帮我挂 DS-TR-1、DS-1 到 DS-8 的作业集' in x], \
+        '引导卡片没有「DS 作业集」那条'
     hit = [x for x in block.split('\n')
-           if '帮我将快关闭的 TL 活动商店清空' in x]
-    assert hit, '引导卡片没有「TL 商店清空」那条'
+           if '帮我清空雪山降临（OS）的活动商店' in x]
+    assert hit, '引导卡片没有「清空 OS 商店」那条'
     for w in ('数据增补条', '数据增补', '家具零件'):
         assert w in hit[0], (w, hit[0])
     assert '龙门币' not in hit[0], hit[0]
+    for gone in ('OS-1 到 OS-10', 'OS-EX-', 'OS-S-'):
+        assert gone not in block, ('OS 关卡入口没删干净：%s' % gone)
 
 
 def check_theme_autostart(tmp):
@@ -9049,9 +9056,9 @@ def main():
                 lambda: check_one_confirm(tmp))
         r.check('B91 新活动散点地图（DS）：剧情关自动跳过 / 没解锁要说清楚',
                 lambda: check_ds_scatter_story(tmp))
-        r.check('B92 DS 作业按推图顺序跑 / 只替用户过 ST-1',
+        r.check('B92 DS 作业按推图顺序跑 / 剧情只认 ST-1（手动过剧情时）',
                 lambda: check_ds_order(tmp))
-        r.check('B93 DS 整图活动：补 DS-TR-1，过完 ST-1 整包交给 MAA',
+        r.check('B93 DS 整图活动：补 DS-TR-1，整包直接交给 MAA',
                 lambda: check_ds_handoff(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -9240,7 +9247,7 @@ def check_ds_scatter_story(tmp):
 
 
 def check_ds_order(tmp):
-    """B92 DS 作业按推图顺序跑 + 只替用户过 ST-1（2026-12-02）
+    """B92 DS 作业按推图顺序跑 + 剧情只点 ST-1（2026-12-02）
 
     用户截图里搜活动名，作业站返回的关卡是 DS-7、DS-8、DS-6…DS-1、DS-2：
     接口按热度 / 时间混排。散点地图是一关一关点进去的，顺序错了第一关就会
@@ -9306,7 +9313,10 @@ def check_ds_handoff(tmp):
       · 用户只说「DS-1 到 8」时 :func:`skills._pad_chain` 把 DS-TR-1 补到最前
         面；已经点名了、纯刷理智、OS 的活动都不补；
       · ``run_scatter(stories_only=True)`` 只调 ``run_stories``，一个关卡都
-        不点、也不开 MaaCore 引擎。
+        不点、也不开 MaaCore 引擎 —— **这条现在是留给手动过剧情的**（2026-12-02
+        下午用户实测 MAA 自己会点 ST-1，要求先不替他点，但功能别删）；
+      · ``skill_fight`` 的 DS 路由：**只调一次 run_core**，不再先跑一遍剧情，
+        日志里要提醒「开头可能停一分钟」。
     """
     _reset_config(tmp)
     sys.path.insert(0, os.path.join(REPO, 'backend'))
@@ -9369,8 +9379,9 @@ def check_ds_handoff(tmp):
                               'copilotList': cp, 'maaDir': tmp}, tmp)
     assert [t for t, _ in seq] == ['Copilot'], seq
 
-    # 路由：先只过剧情，再把整包交给 run_core（多作业模式）
+    # 路由：整包直接交给 run_core（多作业模式），不再先跑剧情（2026-12-02 下午）
     calls = []
+    logs = []
     orig2 = (maaplan.run_scatter, maaplan.run_core, skills._account_file,
              skills._maa_dir_of, skills._spec_kw, skills._account_name_tail)
 
@@ -9397,12 +9408,13 @@ def check_ds_handoff(tmp):
                             'copilotList': [
                                 {'filename': 't.json', 'stage_name': 'DS-TR-1'},
                                 {'filename': 'a.json', 'stage_name': 'DS-1'}]},
-                           lambda *_: None)
+                           lambda m, *a: logs.append(str(m) % a if a else str(m)))
     finally:
         (maaplan.run_scatter, maaplan.run_core, skills._account_file,
          skills._maa_dir_of, skills._spec_kw, skills._account_name_tail) = orig2
-    assert calls and calls[0] == ('scatter', True), calls
-    assert calls[1][0] == 'core' and calls[1][1][0] == 'DS-TR-1', calls
+    assert [c[0] for c in calls] == ['core'], calls
+    assert calls[0][1][0] == 'DS-TR-1', calls
+    assert any('一分钟' in x for x in logs), logs        # 提醒用户别急着停
 
     # 作业集缺 TR-1：宁可报错也不硬跑（用户原话：没有它 MAA 会报错）
     skills._account_file = lambda n: 'a.json'
