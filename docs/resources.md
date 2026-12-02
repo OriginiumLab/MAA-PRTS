@@ -189,6 +189,10 @@ python tools\sync_pack.py --from-dir "E:\.github-ARK\ArknightsGameResource"
 - 关卡表里排除了没有 `code` 的内部关卡（剿灭、教程占位等），`stages` 3647 条足够覆盖
   主线、活动、悖论模拟、资源关。
 - `stages` 里同时保留了 `TR-` 系列与塔模式重名关，解析时在 `resources.resolve()` 里排除。
+- 作业站的 `stage_name` 写的是**代号**（`DS-7`、`1-7`），不是 stageId。要反查资源行用
+  `resources.stage_by_code()`：同名代号（老活动的 `DS-1` 是另一张图）取活动开始时间
+  最晚的那条。`copilot._stage_of_name()` 靠它拿到关卡名和 flow 位置，否则关键词结果里
+  全是「没名字 + 排序键 1e9」，列表顺序就跟着作业站接口乱走（2026-12-02）。
 - `story: true` 是剧情关（`stage_table` 的 `isStoryOnly`，当前 208 条）：只有剧情没有战斗，
   作业站永远不会有作业，`resources._stages()` 会把它们整体剔掉，不参与搜索与活动展开。
   旧包没有这个字段时靠代号/id 兜底（`xx-ST-n` / `10-1` / `EG-3` 三种形态），见 `_is_story()`。

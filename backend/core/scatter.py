@@ -83,7 +83,17 @@ LAYOUTS = {
         'cells': {
             'ST-1': {'tpl': 'DSst1.png', 'roi': [200, 350, 320, 110],
                      'kind': 'story'},
+            # TR-1（教程关，黑底 TUTORIAL 条）：ST-1 过完就露出来，位置固定在
+            # 珍珠链第二颗。2026-12-02 在官服 1920×1080 上标的，模板自检同帧
+            # 0.0 分、地图上别处认不出；详情页「开始行动」和编队页「快捷编队」
+            # 都复用已有的 DSstart / OSs_quickform（实测 0.01 / 0.0 分）。
+            'TR-1': {'tpl': 'DStr1.png', 'roi': [560, 530, 210, 85]},
         },
+        # 只替用户过这一个剧情关：ST-1 过完，TR-1（教程）和 DS-1 才会露出来，
+        # 后面的关**全部交给作业集**（TR-1 的教程也是作业集里的一行，MAA 打）。
+        # 2026-12-02 用户明确要求：「只需要帮助用户完成 DS-ST-1 剧情关卡，
+        # 然后就挂 ST 的作业集合」——别再去点后面可能挂着的剧情节点。
+        'story_keys': ('ST-1',),
         # 详情页（剧情关右侧那块 REC 卡片）
         'story': 'DSstory.png',     # 「开始剧情」
         'start': 'DSstart.png',     # 「开始行动」（战斗关，12/9 开放后才有）
@@ -189,6 +199,57 @@ def cell_key(stage_code):
     """
     m = _KEY_RE.match(str(stage_code or '').strip().upper())
     return m.group(2) if m else ''
+
+
+def stage_seq(code):
+    """关卡代号 → 同活动内的推图顺序 ``(组, 序号)``
+
+    组：ST(0) → TR(1) → 普通关(2) → EX(3) → S(4)。资源包里有这批关时优先用
+    ``resources.flow_key``（带解锁链，TR 会插到对应基础关后面）；这里只是兜底。
+
+    为什么要兜底：新活动开服当天资源包还没同步，``flow_key`` 一个都查不到，
+    作业行就按作业站接口那一坨顺序原样跑——2026-12-02 用户截图里 DS-7 排在
+    DS-1 前面，跑图先点还没解锁的关，第一关就卡住。
+    """
+    m = re.match(r'^[A-Z][A-Z0-9]*-(?:([A-Z]{1,4})-)?(\d+)$',
+                 str(code or '').strip().upper())
+    if not m:
+        return (9, 999)
+    seg, num = (m.group(1) or ''), int(m.group(2))
+    return ({'ST': 0, 'TR': 1, '': 2, 'EX': 3, 'S': 4}.get(seg, 5), num)
+
+
+def sort_rows(rows):
+    """作业行按推图顺序排：ST-1 → TR-1 → DS-1 → DS-2 → … → EX → S
+
+    **不能保持接口顺序**：作业站返回的是按热度 / 时间混排，同一活动的关会
+    交错（用户 2026-12-02 截图：DS-7、DS-8、DS-6、DS-5、DS-4、DS-1、DS-2）。
+    散点地图是一关一关点进去的，顺序错了就会先去点没解锁的格子，白报一串失败。
+
+    优先用资源包的 ``flow_key``（带解锁链，TR 插在对应基础关后面）；但这批行
+    里只要有一个关查不到（新活动刚开、剧情关不在 flow 里），就整体退回
+    :func:`stage_seq` 的固定顺序——混着用两种键排出来的顺序是不可解释的。
+    """
+    from . import resources
+    info = []
+    for i, row in enumerate(rows):
+        code = str(row.get('stage_name') or '')
+        pre = code.split('-', 1)[0].upper() if '-' in code else code.upper()
+        st = resources.stage_by_code(code) or {}
+        sid = st.get('stageId') or code
+        info.append((i, row, pre, resources.flow_key(sid)))
+    complete = all(fk[1] < 1e9 for _i, _r, _p, fk in info)
+    if complete:
+        def key(t):
+            i, row, pre, fk = t
+            return (pre, fk[0], fk[1], stage_seq(str(row.get('stage_name') or '')),
+                    1 if row.get('is_raid') else 0, i)
+    else:
+        def key(t):
+            i, row, pre, _fk = t
+            return (pre, stage_seq(str(row.get('stage_name') or '')),
+                    1 if row.get('is_raid') else 0, i)
+    return [t[1] for t in sorted(info, key=key)]
 
 
 def node_kind(prefix, key):
@@ -412,7 +473,7 @@ def open_story(touch, prefix, key, log=None, pos=None, timeout=15.0):
     return False, '剧情跳过了，但没回到散点地图'
 
 
-def run_stories(touch, prefix, log=None, rounds=4):
+def run_stories(touch, prefix, log=None, rounds=4, only=None):
     """把地图上还挂着的剧情关依次过掉（只跳剧情，不打关）→ 过了几个
 
     **「先过剧情、再谈跑图」**：DS 的正式关要一道道解锁，ST-1 不过掉后面全是
@@ -420,12 +481,18 @@ def run_stories(touch, prefix, log=None, rounds=4):
     DS-TR-1」——解锁链是游戏定的，我们替用户把剧情关的点击做掉；教学关和战斗
     关交给 MAA（或用户自己），这里不碰。
 
+    ``only`` 收窄到指定的键（DS 只要 ``('ST-1',)``）：用户 2026-12-02 的要求是
+    「只需要帮助用户完成 DS-ST-1 剧情关卡，然后就挂 ST 的作业集合」，后面挂着
+    的剧情节点别再自作主张去点（点开只有回顾，白等十几秒）。不传就是老行为：
+    这张图上有几个剧情关就过几个（OS 那种全剧情地图）。
+
     只做认得出的剧情关：没标定、或者已经打过的都不在 ``cells_of`` 里。
     """
     log = log or (lambda *_: None)
     lay = layout_of(prefix)
     if not lay:
         return 0
+    only = {str(k) for k in only} if only else None
     done = 0
     seen = set()        # 试过就不再试：已通关的节点还留在图上，认得出但点进去没有按钮
     for _r in range(rounds):
@@ -434,7 +501,8 @@ def run_stories(touch, prefix, log=None, rounds=4):
             break
         cells = cells_of(data, prefix)
         todo = [k for k in cells
-                if node_kind(prefix, k) == 'story' and k not in seen]
+                if node_kind(prefix, k) == 'story' and k not in seen
+                and (only is None or k in only)]
         if not todo:
             break
         moved = False

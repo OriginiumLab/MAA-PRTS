@@ -829,7 +829,10 @@ def _stage_of_name(stage_name):
     sid = str(stage_name or '').strip()
     if not sid:
         return None
-    row = resources.stage_detail(sid)
+    # 作业站写的是代号（DS-7），先按 stageId 查，再按代号查——只按 stageId
+    # 查的话新活动的关全落进下面的兜底（没名字、排序键 1e9），列表顺序就成
+    # 了作业站接口那一坨（2026-12-02 用户报「关卡顺序也不对」）
+    row = resources.stage_detail(sid) or resources.stage_by_code(sid)
     if row:
         return row
     risky = sid.endswith('#s')

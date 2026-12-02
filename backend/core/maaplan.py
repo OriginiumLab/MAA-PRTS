@@ -1322,6 +1322,9 @@ def run_scatter(spec, tid=None, timeout=None):
     lay = scatter.layout_of(pre)
     if not lay:
         raise ValueError('「%s」没有散点关卡的标定（navtpl/scatter）' % (pre or first))
+    # 作业站给的是热度 / 时间混排（截图里 DS-7 排在 DS-1 前面），散点图必须按
+    # 推图顺序一关一关点：先点没解锁的格子只会白报一串失败（见 sort_rows）
+    rows = scatter.sort_rows(rows)
     log('%s：%s，一关一个作业（单作业模式）'
         % (lay.get('label') or pre, '、'.join(
             '%s%s' % (r.get('stage_name'), '突袭' if r.get('is_raid') else '')
@@ -1392,14 +1395,20 @@ def run_scatter(spec, tid=None, timeout=None):
     want = {scatter.cell_key(str(r.get('stage_name') or '')) for r in rows}
     want.discard('')
     here = set(scatter.cells_of(data, pre))
-    if (want and not (want & here)
-            and any(scatter.node_kind(pre, k) == 'story'
-                    for k in (lay.get('cells') or {}))):
-        log('目标关一个都没认到，先看看剧情关是不是没过（%s）'
+    # 当前这一帧真的认到了剧情节点才去点（光看布局声明不行：ST-1 已经过了、
+    # 截图里认不出它时还去点，只会白等一轮）
+    story_here = [k for k in here if scatter.node_kind(pre, k) == 'story']
+    # 地图上已经有能打的关（TR-1 这类）就说明剧情早过了：ST-1 的模板在通关后
+    # 还认得出，光看它去点一次只会白等 15 秒
+    ready_here = [k for k in here if scatter.node_kind(pre, k) != 'story']
+    if want and not (want & here) and story_here and not ready_here:
+        log('目标关一个都没认到，先过剧情关解锁地图（%s）'
             % '、'.join(sorted(want)))
-        went = scatter.run_stories(touch, pre, log)
+        # 只过布局里点名的那几个（DS 只有 ST-1）：过完就把地图交给作业集，
+        # 后面的剧情节点不再去点（点开只有回顾，白等十几秒）
+        went = scatter.run_stories(touch, pre, log, only=lay.get('story_keys'))
         if went:
-            log('顺手过掉 %d 个剧情关，重新认一遍地图' % went)
+            log('过掉 %d 个剧情关，重新认一遍地图' % went)
             time.sleep(1.5)
             data = touch.shot()
     cells = scatter.cells_of(data, pre)
@@ -1461,9 +1470,20 @@ def run_scatter(spec, tid=None, timeout=None):
             # 所有模板的分数一起升高（实测 S2/S4 从 0 分涨到 11 分），这时
             # 重新识别会把「有」看成「没有」。坐标是钉死的，认一次就够。
             if key not in cells:
-                log('跳过 %s：进界面时没看到这个按钮（没解锁）' % code)
-                failed.append({'stage': code, 'why': '还没解锁（地图上没有这一关）'})
-                continue
+                # 上一关打完可能刚把下一关解锁出来（TR-1 打完才露 DS-1）：
+                # 回到地图后重新认一次，别拿开跑前那张旧快照判「没解锁」——
+                # 用户要的是「挂着作业集一关一关往下推」，不是第一关没解锁就
+                # 全跳过
+                _d = touch.shot()
+                _fresh = scatter.cells_of(_d, pre) if _d else {}
+                if key in _fresh:
+                    cells.update(_fresh)
+                    log('%s 刚解锁出来，接着打' % code)
+                else:
+                    log('跳过 %s：地图上没有这一关（还没解锁 / 没标定模板）' % code)
+                    failed.append({'stage': code,
+                                   'why': '还没解锁（地图上没有这一关）'})
+                    continue
             ok_open, why = scatter.open_stage(touch, pre, key, raid, log,
                                            pos=cells.get(key))
             if not ok_open:
