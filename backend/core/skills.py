@@ -1367,6 +1367,13 @@ def skill_fight(params, log, tid=None):
     # 第一行就导航失败、整条任务链报错（用户原话：「如果没有 DS-TR-1，MAA 的
     # 这个作业集会报错」）。所以用户没点名也补上，并在日志里说明为什么多一关。
     handoff_pre, chain_added = _pad_chain(stages, mode, log)
+    if handoff_pre:
+        # 作业集按推图顺序排（ST → TR → 普通关 → EX → S）。预检 / 作业站给的
+        # 顺序都不可靠：2026-12-02 用户报「过了 TR-1 直接跳 DS-3」，就是预检
+        # 排序拿错了同名代号（老活动 act1dp 也有 DS-1/DS-2）。MAA 的多作业链
+        # 是按顺序跑的，顺序错了会先点没解锁的关、在那一关反复重试。
+        from . import scatter as _sc
+        stages = _sc.sort_codes(stages)
 
     # 没让补前置时提醒一句：EX-3 / S-4 这类在游戏里要先通前面的关，点不开
     # 关卡时用户能对上原因（不自动补，是因为默认「点名的关就是全部」）
