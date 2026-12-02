@@ -38,7 +38,9 @@ from . import stagenav
 #: 相似度阈值，和 ``stagenav._CARD_MAX_SCORE`` 同口径（越小越像）
 _MAX = 12.0
 
-#: 一个活动一条。``cells`` 的键就是关卡编号（OS-S-3 → 3）
+#: 一个活动一条。``cells`` 的键是**代号去掉活动前缀**的那段：
+#: ``OS-S-3`` → ``'S-3'``（老写法 ``cell_index`` 也认 ``'3'``）、
+#: ``DS-ST-1`` → ``'ST-1'``、``DS-1`` → ``'1'``。
 LAYOUTS = {
     'OS': {
         'label': '积雪清理系统',
@@ -48,11 +50,11 @@ LAYOUTS = {
         # 单独拿去整屏搜会认到别的格子上（实测 S2 的模板在 S5 上只有 6.9 分，
         # 比阈值还低）。ROI 把命中位置也锁死，两重保险。
         'cells': {
-            1: {'tpl': 'OSs_1.png', 'roi': [220, 295, 420, 180]},
-            2: {'tpl': 'OSs_2.png', 'roi': [1325, 295, 420, 180]},
-            3: {'tpl': 'OSs_3.png', 'roi': [220, 576, 420, 180]},
-            4: {'tpl': 'OSs_4.png', 'roi': [1325, 576, 420, 180]},
-            5: {'tpl': 'OSs_5.png', 'roi': [765, 771, 420, 180]},
+            'S-1': {'tpl': 'OSs_1.png', 'roi': [220, 295, 420, 180]},
+            'S-2': {'tpl': 'OSs_2.png', 'roi': [1325, 295, 420, 180]},
+            'S-3': {'tpl': 'OSs_3.png', 'roi': [220, 576, 420, 180]},
+            'S-4': {'tpl': 'OSs_4.png', 'roi': [1325, 576, 420, 180]},
+            'S-5': {'tpl': 'OSs_5.png', 'roi': [765, 771, 420, 180]},
         },
         # 详情页
         'start': 'OSs_start.png',              # 「开始行动」（普通难度）
@@ -65,18 +67,50 @@ LAYOUTS = {
         # 编队页截图，竖条模板一次 0 分一次认不出）。「快捷编队」是静止的。
         'formation': 'OSs_quickform.png',
     },
+    'DS': {
+        'label': '美梦时间',
+        # 美梦时间进去是**整屏散点地图**（珍珠串式的关卡节点，不能横向滑动），
+        # 不是关卡列表 —— MaaCore 的 ClickStageName 在这页一个关都认不出，
+        # 所以 DS 的关一律走这条路（见 docs/backend.md「散点式关卡」）。
+        'zone': 'base',
+        # 「小仙女们的赠礼」横幅：地图页左下角独有，活动主页没有。拿它当
+        # 「人已经站在地图上」的锚——ST-1 打完就消失了，不能拿节点当锚。
+        'map': 'DS_map.png',
+        # 键是代号去掉 ``DS-`` 前缀：'ST-1' / 'TR-1' / '1' … 'EX-1'
+        # 剧情关 kind='story'：点开 → 开始剧情 → 跳过 → 确认，不交给 MAA。
+        # 2026-12-02 只开放到 ST-1（TR-1 打完也没出 DS-1，正式关 12/9 才开），
+        # 战斗关的模板等它们出现时再补，没标定的会在日志里说清楚，不会瞎点。
+        'cells': {
+            'ST-1': {'tpl': 'DSst1.png', 'roi': [200, 350, 320, 110],
+                     'kind': 'story'},
+        },
+        # 详情页（剧情关右侧那块 REC 卡片）
+        'story': 'DSstory.png',     # 「开始剧情」
+        'start': 'DSstart.png',     # 「开始行动」（战斗关，12/9 开放后才有）
+        # 剧情播放页右上角的「跳过 ▶」
+        'skip': 'DSskip.png',
+        'skip_ok': 'DSskipok.png',  # 「是否跳过剧情?」中间那个圆圈勾
+        'got_ok': 'DSgotok.png',    # 剧情结束的「获得物资」弹窗，底部圆圈勾
+        # 编队页是全局同一套 UI，直接复用 OS 那张「快捷编队」
+        'formation': 'OSs_quickform.png',
+    },
 }
 
 
 # ---------------------------------------------------------------- 模板与识别
 def _tpl(name):
-    """模板路径（用户配置目录优先，其次内置目录）"""
+    """模板路径（用户配置目录优先，其次内置目录）
+
+    先找 ``navtpl/scatter/``，再找 ``navtpl/events/``：地图锚（``DS_map.png``）
+    是从活动导航那边一起标的，放一份就够了，不重复存。
+    """
     if not name:
         return ''
     for d in stagenav._navtpl_dirs():
-        p = os.path.join(d, 'scatter', name)
-        if os.path.isfile(p):
-            return p
+        for sub in ('scatter', 'events'):
+            p = os.path.join(d, sub, name)
+            if os.path.isfile(p):
+                return p
     return ''
 
 
@@ -117,7 +151,7 @@ def has(stage_code):
 
     以前只按前缀查，调用方传完整代号时会一律返回 False，分派永远不成立。
     注意 ``OS-EX-1`` 也会返回 True（前缀一样），所以调用方还要再用
-    :func:`cell_index` 卡一下形状。
+    :func:`cell_key` 卡一下形状。
     """
     code = str(stage_code or '').strip().upper()
     pre = code.split('-', 1)[0] if '-' in code else code
@@ -125,6 +159,8 @@ def has(stage_code):
 
 
 _CELL_RE = re.compile(r'^[A-Z][A-Z0-9]*-S-(\d+)$')
+#: ``<前缀>-<数字>`` / ``<前缀>-<字母段>-<数字>``（DS-1 / DS-S-1 / DS-ST-1 / DS-EX-1）
+_KEY_RE = re.compile(r'^([A-Z][A-Z0-9]*)-((?:[A-Z]{1,4}-)?\d+)$')
 
 
 def cell_index(stage_code):
@@ -133,13 +169,37 @@ def cell_index(stage_code):
     必须卡死 ``<前缀>-S-<数字>`` 这个形状：``rsplit('-', 1)`` 那种写法会把
     ``OS-EX-1`` 也解析成 1，于是挂 EX 关会被点成 S-1（同一张地图上的第一个
     格子）。宁可返回 0 让调用方跳过，也不能打错关。
+
+    2026-12-02 起新布局（DS）的键不是纯数字，统一用 :func:`cell_key`；
+    这个函数留着给老调用方和冒烟用。
     """
     m = _CELL_RE.match(str(stage_code or '').strip().upper())
     return int(m.group(1)) if m else 0
 
 
+def cell_key(stage_code):
+    """代号 → 布局 ``cells`` 的键（去掉活动前缀）
+
+    ``OS-S-3`` → ``'S-3'``、``DS-ST-1`` → ``'ST-1'``、``DS-1`` → ``'1'``。
+    不是这个形状的一律返回 ``''``（``1-7`` 这种主线关、``OS`` 这种没编号的）。
+
+    为什么要单独一个函数：``cell_index`` 只认 ``-S-<数字>``，DS 的
+    ``ST-1`` / ``1`` 全被它判成 0，分派就会退回 MaaCore 的 ClickStageName，
+    然后在散点地图上一直找不到关卡、干等到超时（用户报「MAA 作业集卡住」）。
+    """
+    m = _KEY_RE.match(str(stage_code or '').strip().upper())
+    return m.group(2) if m else ''
+
+
+def node_kind(prefix, key):
+    """布局里这一格是什么类型：``'story'``（剧情关）/ ``''``（普通关）"""
+    lay = layout_of(prefix) or {}
+    spec = (lay.get('cells') or {}).get(str(key)) or {}
+    return str(spec.get('kind') or '')
+
+
 def cells_of(data, prefix):
-    """截图上认得出的格子 → ``{编号: (像素x, 像素y)}``
+    """截图上认得出的格子 → ``{键: (像素x, 像素y)}``
 
     只返回**真的认到**的：未解锁的关卡游戏不画按钮，这里自然就没有它。
     """
@@ -147,18 +207,26 @@ def cells_of(data, prefix):
     if not lay or not data:
         return {}
     out = {}
-    for idx, spec in (lay.get('cells') or {}).items():
+    for key, spec in (lay.get('cells') or {}).items():
         if isinstance(spec, dict):
             _x, _y, _sc = _hit(data, spec.get('tpl'), spec.get('roi'))
         else:
             _x, _y, _sc = _hit(data, spec)
         if _x:
-            out[int(idx)] = (_x, _y)
+            out[str(key)] = (_x, _y)
     return out
 
 
 def is_here(data, prefix):
-    """这一帧是不是散点关卡界面（认出任意一个格子就算）"""
+    """这一帧是不是散点关卡界面
+
+    认到任意一个格子，或者认到 ``map`` 锚（DS 的「小仙女们的赠礼」横幅）就算。
+    只用格子当判据不行：剧情关打完节点就消失、战斗关又还没标定，那时人明明
+    站在地图上却被判成「不在」，导航会多绕一圈再报个假错误。
+    """
+    lay = layout_of(prefix) or {}
+    if data and lay.get('map') and _hit(data, lay['map'])[0]:
+        return True
     return bool(cells_of(data, prefix))
 
 
@@ -171,7 +239,7 @@ def in_formation(data, prefix):
 
 
 def has_detail(data, prefix):
-    """右侧关卡详情面板是不是展开着（「开始行动」/「开始突袭」在就是）
+    """右侧关卡详情面板是不是展开着（「开始行动」/「开始突袭」/「开始剧情」在就是）
 
     ``back_to_cells`` 用它当「还没回到干净界面」的判据：详情面板展开时格子
     照样认得出，光看 ``is_here`` 会误判成「已经回来了」，于是下一关点在面板上。
@@ -180,7 +248,8 @@ def has_detail(data, prefix):
     if not lay:
         return False
     return bool(_hit(data, lay.get('start'))[0]
-                or _hit(data, lay.get('start_raid'))[0])
+                or _hit(data, lay.get('start_raid'))[0]
+                or _hit(data, lay.get('story'))[0])
 
 
 # ---------------------------------------------------------------- 界面动作
@@ -198,8 +267,10 @@ def _wait(touch, cond, log, timeout=10.0, step=1.0, what=''):
     return False, data
 
 
-def open_stage(touch, prefix, idx, raid, log=None, pos=None, timeout=12.0):
+def open_stage(touch, prefix, key, raid, log=None, pos=None, timeout=12.0):
     """点开某一关到**编队界面**，返回 ``(ok, 说明)``
+
+    ``key`` 是布局 ``cells`` 的键（``'S-3'`` / ``'1'``，见 :func:`cell_key`）。
 
     流程：点格子 → 等详情面板 → （突袭：点「突袭模式」等「开始突袭」出现）
     → 点开始 → 等编队页。
@@ -220,10 +291,10 @@ def open_stage(touch, prefix, idx, raid, log=None, pos=None, timeout=12.0):
     else:
         data = touch.shot()
         cells = cells_of(data, prefix)
-        if idx not in cells:
+        if str(key) not in cells:
             return False, '这一关的按钮没认到（没解锁，或者活动 UI 改版了）'
-        x, y = cells[idx]
-    log('点第 %d 关（识别坐标 %d,%d）' % (idx, x, y))
+        x, y = cells[str(key)]
+    log('点 %s-%s（识别坐标 %d,%d）' % (prefix, key, x, y))
     touch.tap_px(x, y)
 
     def _detail(d):
@@ -263,6 +334,125 @@ def open_stage(touch, prefix, idx, raid, log=None, pos=None, timeout=12.0):
     return True, ''
 
 
+def open_story(touch, prefix, key, log=None, pos=None, timeout=15.0):
+    """过掉一个剧情关：点开 → 开始剧情 → 跳过 → 确认 → 收掉奖励弹窗
+
+    剧情关（``DS-ST-1`` 这种）点进去不是编队页，而是一段剧情。MaaCore 既不会
+    点「开始剧情」也不会跳过（它只认关卡列表和作战），所以这一步归我们。
+
+    2026-12-02 在官服真机（1920×1080）上按这个顺序实测走通：
+    点黑条 → 右侧 REC 详情卡 →「开始剧情」→ 黑底剧情页 →「跳过 ▶」→
+    「是否跳过剧情?」的圆圈勾 → 可能弹「获得物资」→ 回散点地图。
+    """
+    log = log or (lambda *_: None)
+    lay = layout_of(prefix)
+    if not lay:
+        return False, '「%s」没有散点关卡的标定' % (prefix or '?')
+    if not lay.get('story'):
+        return False, '这条布局没写剧情按钮模板（story）'
+    if pos:
+        x, y = pos
+    else:
+        data = touch.shot()
+        cells = cells_of(data, prefix)
+        if str(key) not in cells:
+            return False, '这个剧情关的按钮没认到（已经打过，或者 UI 改版了）'
+        x, y = cells[str(key)]
+    log('点剧情关 %s-%s（识别坐标 %d,%d）' % (prefix, key, x, y))
+    touch.tap_px(x, y)
+
+    ok, data = _wait(touch, lambda d: bool(_hit(d, lay['story'])[0]),
+                     log, timeout=timeout, what='「开始剧情」面板')
+    if not ok:
+        # 打过勾的剧情节点还留在图上、模板照样认得出，但点开只有回顾，
+        # 没有「开始剧情」——这种情况如实说「多半已经看过」，别报成识别坏了
+        return False, '没等到「开始剧情」按钮（这一关多半已经看过了）'
+    sx, sy, ssc = _hit(data, lay['story'])
+    log('点「开始剧情」（%.1f 分）' % ssc)
+    touch.tap_px(sx, sy)
+
+    # 进剧情页。**也接受「已经回到地图」**：看过的剧情游戏会自动跳过，
+    # 这时等「跳过」按钮一定超时，白报一个失败。
+    def _story_page(d):
+        return bool(_hit(d, lay.get('skip'))[0]) or is_here(d, prefix)
+
+    ok, data = _wait(touch, _story_page, log, timeout=timeout + 8,
+                     what='剧情界面')
+    if not ok:
+        return False, '没进到剧情界面'
+    if not _hit(data, lay.get('skip'))[0]:
+        log('%s-%s 的剧情游戏自己跳过了（之前看过），直接回地图' % (prefix, key))
+        return True, ''
+    kx, ky, ksc = _hit(data, lay['skip'])
+    log('点「跳过」（%.1f 分）' % ksc)
+    touch.tap_px(kx, ky)
+
+    ok, data = _wait(touch, lambda d: bool(_hit(d, lay.get('skip_ok'))[0]),
+                     log, timeout=timeout, what='「是否跳过剧情」确认框')
+    if not ok:
+        return False, '没等到「是否跳过剧情」确认框'
+    yx, yy, ysc = _hit(data, lay['skip_ok'])
+    log('确认跳过剧情（%.1f 分）' % ysc)
+    touch.tap_px(yx, yy)
+
+    # 跳过之后可能弹「获得物资」，也可能直接回地图：给几轮机会，认到地图就停
+    for _i in range(4):
+        time.sleep(2.0)
+        data = touch.shot()
+        if not data:
+            break
+        gx, gy, gsc = _hit(data, lay.get('got_ok'))
+        if gx:
+            log('收掉「获得物资」弹窗（%.1f 分）' % gsc)
+            touch.tap_px(gx, gy)
+            continue
+        if is_here(data, prefix):
+            log('%s-%s 剧情过完了' % (prefix, key))
+            return True, ''
+    return False, '剧情跳过了，但没回到散点地图'
+
+
+def run_stories(touch, prefix, log=None, rounds=4):
+    """把地图上还挂着的剧情关依次过掉（只跳剧情，不打关）→ 过了几个
+
+    **「先过剧情、再谈跑图」**：DS 的正式关要一道道解锁，ST-1 不过掉后面全是
+    空气。用户 2026-12-02 的原话是「美梦时间点进去，需要过关 DS-ST-1 才会显示
+    DS-TR-1」——解锁链是游戏定的，我们替用户把剧情关的点击做掉；教学关和战斗
+    关交给 MAA（或用户自己），这里不碰。
+
+    只做认得出的剧情关：没标定、或者已经打过的都不在 ``cells_of`` 里。
+    """
+    log = log or (lambda *_: None)
+    lay = layout_of(prefix)
+    if not lay:
+        return 0
+    done = 0
+    seen = set()        # 试过就不再试：已通关的节点还留在图上，认得出但点进去没有按钮
+    for _r in range(rounds):
+        data = touch.shot()
+        if not data or not is_here(data, prefix):
+            break
+        cells = cells_of(data, prefix)
+        todo = [k for k in cells
+                if node_kind(prefix, k) == 'story' and k not in seen]
+        if not todo:
+            break
+        moved = False
+        for k in todo:
+            seen.add(k)
+            ok, why = open_story(touch, prefix, k, log, pos=cells.get(k))
+            if ok:
+                done += 1
+                moved = True
+            else:
+                log('剧情关 %s-%s 没过成：%s' % (prefix, k, why))
+        if not moved:
+            # 认得到但一个都过不了，再来一轮也是同样结果
+            break
+        # 过完一段剧情可能立刻冒出下一段，重新截图再扫
+    return done
+
+
 def back_to_cells(touch, prefix, log=None, rounds=6, step=2.0):
     """打完点一下回散点关卡界面，返回是否回到
 
@@ -274,15 +464,15 @@ def back_to_cells(touch, prefix, log=None, rounds=6, step=2.0):
         data = touch.shot()
         if data and is_here(data, prefix) and not has_detail(data, prefix):
             if i:
-                log('已回到 S 关界面')
+                log('已回到散点关卡界面')
             return True
         touch.tap(*_SAFE_TAP)
         time.sleep(step)
     data = touch.shot()
     if data and is_here(data, prefix) and not has_detail(data, prefix):
-        log('已回到 S 关界面')
+        log('已回到散点关卡界面')
         return True
-    log('点了 %d 下还没回到 S 关界面' % rounds)
+    log('点了 %d 下还没回到散点关卡界面' % rounds)
     return False
 
 

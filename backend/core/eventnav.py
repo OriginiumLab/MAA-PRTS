@@ -107,8 +107,15 @@ ENTRIES = {
         #   白日梦集 —— 任务奖励页（页头 Daydream Collection，通关 DS-x 领奖）
         #   美梦时间 —— 关卡（点进去是散点式关卡地图，节点写 OPERATION）
         # 2026-12-02 用户给的截图里「普通关卡/活动商店」两处标反了，以实机为准。
+        #
+        # `map` 是「人已经站在美梦时间地图上」的锚：「小仙女们的赠礼」横幅只在
+        # 地图页左下角，活动主页没有。**不能拿 base（美梦时间）当锚**——那按钮
+        # 活动主页也有，位置还一模一样，会把主页误判成地图，于是 run() 再点一次
+        # 「美梦时间」、画面不变，报「点了之后画面没变」。
+        'map': {'tpl': 'DS_map.png', 'label': '小仙女们的赠礼',
+                'roi': [60, 560, 240, 70]},
         'zones': {
-            # 只有 base：美梦时间进去是一张散点地图（现在只开了 DS-ST-1），
+            # 只有 base：美梦时间进去是一张散点地图（剧情/教学/正式关串成一条线），
             # 不是关卡列表，所以 EX/S 那两档暂时没有入口可标。
             'base': {'tpl': 'DS_zone.png', 'label': '美梦时间',
                      'roi': [1007, 550, 113, 117], 'tap': [1063, 607]},
@@ -495,6 +502,16 @@ def _to_map(touch, pre, ent, log):
     return True, after, '活动地图'
 
 
+def _on_map(data, ent):
+    """这一帧是不是**已经在活动地图上**
+
+    只对写了 ``map`` 锚的活动有效（DS：地图页左下角「小仙女们的赠礼」）。
+    老活动（OS）没有这个字段，``base`` 分区节点只出现在地图上，沿用老判据。
+    """
+    spec = (ent or {}).get('map')
+    return bool(spec and data and _find(data, spec)[0])
+
+
 def _near_map(touch, ent, log):
     """已经在活动地图上就别再绕一圈回主界面 → 截图 or ``b''``
 
@@ -514,9 +531,20 @@ def _near_map(touch, ent, log):
     # 活动结束之后分区节点全关了（OS 2026-12-02）：这时拿 ``map`` 里登记的
     # 工具节点（商店）当「已经在活动地图上」的锚，不然每进一次商店都要绕
     # 「回主界面 → 点终端大卡 → 点卡片」那一圈。
-    base = zones.get('base') or ent.get('map') or {}
+    #
+    # 2026-12-02 加 ``map`` 锚：DS 的 base（美梦时间）在**活动主页也有**，拿它
+    # 当锚会把主页误判成地图。有 map 锚的活动只认 map，没写的沿用 base。
     data = touch.shot()
+    if _on_map(data, ent):
+        log('已经在活动地图上，省掉回主界面那一路')
+        return data
+    base = ent.get('map') or zones.get('base') or {}
     if data and base and _find(data, base)[0]:
+        if ent.get('map'):
+            # 有 map 锚却只认出 base = 人在活动主页，不是地图
+            log('在活动主页（认到「%s」但没认到地图横幅）'
+                % (base.get('label') or ''))
+            return b''
         log('已经在活动地图上，省掉回主界面那一路')
         return data
     # 关卡列表 / 分区详情：底部有条纹横幅、认不到分区节点，返回一下就回到地图
@@ -575,6 +603,12 @@ def run(touch, stage_code, log=None):
             ent.get('name') or pre, kind.upper(),
             '、'.join(zones.keys()))
     before = after
+    # 已经站在目标页上就别再点一次：DS 的美梦时间地图底部也摆着「美梦时间」，
+    # 再点一次画面不变，会被下面的 _moved 判成「没切过去」。
+    if kind == 'base' and _on_map(after, ent):
+        log('已经在「%s」地图上，不用再点分区节点' % (tgt.get('label') or ''))
+        return True, '已到 %s 关卡地图（%s）' % (
+            kind.upper(), tgt.get('label') or '')
     _tap(touch, after, tgt, log, '%s 分区「%s」'
          % (kind.upper() if kind != 'base' else '基础区', tgt.get('label') or ''))
     time.sleep(stagenav.MAP_DELAY)

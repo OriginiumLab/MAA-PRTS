@@ -6641,13 +6641,20 @@ def check_nav_from_stage_list(tmp):
         stagenav.at_home = old_at_home
 
     # ---- ③ 已经在活动地图上 → 不要再回主界面 ----
+    # DS 的 base（美梦时间）活动主页也有，所以判据是 map 锚「小仙女们的赠礼」，
+    # 不是分区节点（2026-12-02 加了 map 字段）。
+    on_ds_map = _fake_screen(tmp, [(100, 848, 'DS_map.png')])
     del taps[:], backs[:]
     stagenav.at_home = lambda t: False
     try:
-        got = eventnav._near_map(FakeTouch(on_map),
+        got = eventnav._near_map(FakeTouch(on_ds_map),
                                  eventnav.ENTRIES['DS'], lambda *_: None)
-        assert got, '基础区节点（美梦时间）认得到，就该判定「已经在活动地图上」'
+        assert got, '地图横幅（小仙女们的赠礼）在，就该判定「已经在活动地图上」'
         assert not backs, ('在地图上还按了返回键：%s' % backs)
+        # 只认出「美梦时间」= 还在活动主页，不能当成地图（否则 run() 会再点一次）
+        got2 = eventnav._near_map(FakeTouch(on_map),
+                                  eventnav.ENTRIES['DS'], lambda *_: None)
+        assert not got2, '活动主页不能判成「已经在活动地图上」'
     finally:
         stagenav.at_home = old_at_home
 
@@ -7301,8 +7308,8 @@ def check_scatter_stages(tmp):
 
     # ---- ② 模板齐全 ----
     lay = scatter.layout_of('OS')
-    for idx in (1, 2, 3, 4, 5):
-        assert scatter._tpl(lay['cells'][idx]['tpl']), '缺格子模板 %d' % idx
+    for key in ('S-1', 'S-2', 'S-3', 'S-4', 'S-5'):
+        assert scatter._tpl(lay['cells'][key]['tpl']), '缺格子模板 %s' % key
     for k in ('start', 'raid', 'start_raid', 'formation'):
         assert scatter._tpl(lay[k]), '缺按钮模板 %s' % k
 
@@ -7317,19 +7324,19 @@ def check_scatter_stages(tmp):
         im.save(buf, 'PNG')
         return buf.getvalue()
 
-    poses = {1: (220, 295), 2: (1325, 295), 3: (220, 576),
-             4: (1325, 576), 5: (765, 771)}
-    tpls = {i: scatter._tpl(lay['cells'][i]['tpl']) for i in range(1, 6)}
-    full = compose([(tpls[i], poses[i]) for i in range(1, 6)])
+    poses = {'S-1': (220, 295), 'S-2': (1325, 295), 'S-3': (220, 576),
+             'S-4': (1325, 576), 'S-5': (765, 771)}
+    tpls = {k: scatter._tpl(lay['cells'][k]['tpl']) for k in poses}
+    full = compose([(tpls[k], poses[k]) for k in poses])
     got = scatter.cells_of(full, 'OS')
-    assert sorted(got) == [1, 2, 3, 4, 5], got
+    assert sorted(got) == ['S-1', 'S-2', 'S-3', 'S-4', 'S-5'], got
     assert scatter.is_here(full, 'OS')
     assert not scatter.has_detail(full, 'OS'), '没打开详情却说有详情面板'
     assert scatter.cells_of(compose([]), 'OS') == {}, '空图也认出了格子'
 
     # S2 的模板贴到 S5 的位置：ROI 不匹配，必须不算
-    wrong = compose([(tpls[2], poses[5])])
-    assert 2 not in scatter.cells_of(wrong, 'OS'), \
+    wrong = compose([(tpls['S-2'], poses['S-5'])])
+    assert 'S-2' not in scatter.cells_of(wrong, 'OS'), \
         'S2 的模板在 S5 的位置也被认成 S2（ROI 没起作用）'
 
     # ---- ④ 详情面板 / 编队页判据 ----
@@ -7404,9 +7411,9 @@ def check_scatter_stages(tmp):
            scatter.back_to_cells, maaplan._connection)
     opened, bad = [], []
 
-    def fake_open(touch, pre, idx, raid, log=None, pos=None, timeout=12.0):
-        opened.append((idx, raid))
-        if (idx, raid) in bad:
+    def fake_open(touch, pre, key, raid, log=None, pos=None, timeout=12.0):
+        opened.append((key, raid))
+        if (key, raid) in bad:
             return False, '没点开（测试桩）'
         return True, ''
 
@@ -7422,7 +7429,7 @@ def check_scatter_stages(tmp):
     scatter.back_to_cells = lambda *a, **k: True
     try:
         # ① 三关连着跑：S1 普通 → S1 突袭 → S2 普通
-        cells = {1: (430, 385), 2: (1535, 385)}
+        cells = {'S-1': (430, 385), 'S-2': (1535, 385)}
         scatter.is_here = lambda d, p: True
         scatter.cells_of = lambda d, p: dict(cells)
         spec = {'maaDir': tmp,
@@ -7436,25 +7443,25 @@ def check_scatter_stages(tmp):
                      'is_raid': False}]}
         r1 = maaplan.run_scatter(spec, tid=None, timeout=600)
         assert r1['ok'], r1
-        assert opened == [(1, False), (1, True), (2, False)], opened
+        assert opened == [('S-1', False), ('S-1', True), ('S-2', False)], opened
         assert r1['stage_trail'] == ['OS-S-1', 'OS-S-1(突袭)', 'OS-S-2'], \
             r1['stage_trail']
 
         # ② 界面上没有这个按钮（没解锁）→ 跳过，不排作业
         opened.clear()
-        cells = {1: (430, 385)}
+        cells = {'S-1': (430, 385)}
         spec2 = dict(spec, copilotList=[
             {'filename': 'd.json', 'stage_name': 'OS-S-4', 'is_raid': False},
             {'filename': 'e.json', 'stage_name': 'OS-S-1', 'is_raid': False}])
         r2 = maaplan.run_scatter(spec2, tid=None, timeout=600)
-        assert opened == [(1, False)], opened
+        assert opened == [('S-1', False)], opened
         assert r2['stage_trail'] == ['OS-S-1'], r2['stage_trail']
 
         # ③ 点开了但没进编队（理智不够/未开放）→ 记进失败，接着跑下一关
         opened.clear()
         bad.clear()
-        bad.append((2, False))
-        cells = {1: (430, 385), 2: (1535, 385)}
+        bad.append(('S-2', False))
+        cells = {'S-1': (430, 385), 'S-2': (1535, 385)}
         spec3 = dict(spec, copilotList=[
             {'filename': 'f.json', 'stage_name': 'OS-S-2', 'is_raid': False},
             {'filename': 'g.json', 'stage_name': 'OS-S-1', 'is_raid': False}])
@@ -7462,7 +7469,7 @@ def check_scatter_stages(tmp):
         assert not r3['ok'], r3
         assert r3['stages_failed'][0]['stage'] == 'OS-S-2', r3
         assert r3['stage_trail'] == ['OS-S-1'], r3['stage_trail']
-        assert opened == [(2, False), (1, False)], opened
+        assert opened == [('S-2', False), ('S-1', False)], opened
 
         # ④ 用户点「停止挂机」：绝不是超时、也不记失败。
         #    2026-11-23 用户手动暂停，日志写「这一关超时（1200 秒）」——
@@ -7470,7 +7477,7 @@ def check_scatter_stages(tmp):
         opened.clear()
         bad.clear()
         FakeEng.user_stop = True
-        cells = {1: (430, 385), 2: (1535, 385)}
+        cells = {'S-1': (430, 385), 'S-2': (1535, 385)}
         logs4 = []
         spec4 = dict(spec, copilotList=[
             {'filename': 'h.json', 'stage_name': 'OS-S-1', 'is_raid': False},
@@ -7481,7 +7488,7 @@ def check_scatter_stages(tmp):
         assert r4['paused'] == '手动停止', r4
         assert r4['stages_failed'] == [], r4
         assert not r4['timed_out'], r4
-        assert opened == [(1, False)], opened
+        assert opened == [('S-1', False)], opened
     finally:
         (stagenav.Touch, maacore.Engine, eventnav.run,
          scatter.is_here, scatter.cells_of, scatter.open_stage,
@@ -9018,6 +9025,8 @@ def main():
                 lambda: check_plan_env_gate(tmp))
         r.check('B90 高危操作只确认一次（黄票商店重试/换号不再弹卡）',
                 lambda: check_one_confirm(tmp))
+        r.check('B91 新活动散点地图（DS）：剧情关自动跳过 / 没解锁要说清楚',
+                lambda: check_ds_scatter_story(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9029,6 +9038,179 @@ def main():
         return 1
     print('结果：全部通过')
     return 0
+
+
+def check_ds_scatter_story(tmp):
+    """B91 新活动散点地图（DS）：剧情关自动跳过 + 没解锁要说清楚
+
+    用户 2026-12-02 的三句话定了这条路的边界：
+      · 「美梦时间点进去，需要过关 DS-ST-1 才会显示 DS-TR-1，打过 DS-TR-1
+         才会显示 DS-1」——解锁链是游戏定的，剧情关的点击归我们；
+      · 「没有 DS-1，MAA 作业集好像会卡住」——散点地图上 MaaCore 的
+         ClickStageName 一个关都认不出，会一直干等到超时；
+      · 「教程关卡交给 MAA 就行，过剧情关卡就行」——TR/战斗关不归这里管。
+
+    所以这里钉四件事：代号能解析成布局键、剧情关的点击顺序、没标定的关
+    **明确失败且一次都不点**、活动主页不能被误判成「已经在地图上」。
+    """
+    _reset_config(tmp)
+    import io as _io
+
+    from PIL import Image
+
+    from core import eventnav, maacore, maaplan, scatter, stagenav
+
+    # ---- ① 代号形状：DS-1 / DS-ST-1 都要解析得出 ----
+    # cell_index 只认 -S-<数字>，DS 的关全被判成 0，分派就退回 MaaCore，
+    # 然后在散点地图上找不到关卡、干等超时（用户报的就是这个）。
+    assert scatter.cell_key('DS-1') == '1'
+    assert scatter.cell_key('DS-ST-1') == 'ST-1'
+    assert scatter.cell_key('DS-TR-1') == 'TR-1'
+    assert scatter.cell_key('DS-EX-1') == 'EX-1'
+    assert scatter.cell_key('1-7') == '' and scatter.cell_key('OS') == ''
+    assert scatter.has('DS-1') and scatter.has('DS-ST-1')
+    assert scatter.node_kind('DS', 'ST-1') == 'story', 'ST-1 要标成剧情关'
+    assert scatter.node_kind('DS', '1') == ''
+
+    # ---- ② 模板齐全（打包漏文件时这里当场暴露）----
+    lay = scatter.LAYOUTS['DS']
+    specs = [v for v in (lay.get('cells') or {}).values()]
+    specs += [lay[k] for k in ('story', 'start', 'skip', 'skip_ok', 'got_ok',
+                               'formation', 'map')]
+    for spec in specs:
+        name = spec.get('tpl') if isinstance(spec, dict) else spec
+        assert scatter._tpl(name), '缺 DS 散点模板：%s' % name
+    assert lay['zone'] == 'base', '美梦时间对应 eventnav 的 base 分区'
+
+    # ---- ③ 合成帧（都用真模板贴回原位，和真机同一套识别）----
+    def frame(items, size=(1920, 1080), bg=(40, 44, 56)):
+        im = Image.new('RGB', size, bg)
+        for name, xy in items:
+            p = scatter._tpl(name) or eventnav._tpl_path(name)
+            assert p, '缺模板 %s' % name
+            im.paste(Image.open(p).convert('RGB'), xy)
+        buf = _io.BytesIO()
+        im.save(buf, 'PNG')
+        return buf.getvalue()
+
+    map_f = frame([('DSst1.png', (215, 365)), ('DS_map.png', (100, 848))])
+    detail_f = frame([('DSstory.png', (1360, 380))])
+    story_f = frame([('DSskip.png', (1660, 48))])
+    confirm_f = frame([('DSskipok.png', (1160, 655))])
+    got_f = frame([('DSgotok.png', (915, 915))])
+    map_done = frame([('DS_map.png', (100, 848))])      # ST-1 打完，节点没了
+    home_f = frame([('DS_zone.png', (1510, 825))])      # 活动主页：只有美梦时间
+
+    class FakeTouch:
+        """按 tap 次数切帧：0 次=地图，点一次换一屏"""
+
+        def __init__(self, frames):
+            self.frames = frames
+            self.taps = []
+
+        def ready(self):
+            return True, 'adb 正常（测试桩）'
+
+        def shot(self):
+            return self.frames[min(len(self.taps), len(self.frames) - 1)]
+
+        def tap_px(self, x, y):
+            self.taps.append((int(x), int(y)))
+
+        def tap(self, x, y):
+            self.taps.append((int(x), int(y)))
+
+        def back(self):
+            self.taps.append((-1, -1))
+
+    old_sleep = scatter.time.sleep
+    scatter.time.sleep = lambda *a, **k: None
+    try:
+        # ---- ④ 剧情关的点击顺序：节点 → 开始剧情 → 跳过 → 确认 → 收物资 ----
+        t = FakeTouch([map_f, detail_f, story_f, confirm_f, got_f, map_done])
+        ok, why = scatter.open_story(t, 'DS', 'ST-1', lambda *_: None)
+        assert ok, why
+        assert len(t.taps) == 5, t.taps
+        assert 200 <= t.taps[0][0] <= 520 and 350 <= t.taps[0][1] <= 460, \
+            '第一下必须落在 ST-1 的 ROI 里：%s' % (t.taps[0],)
+        assert 1660 <= t.taps[2][0] <= 1822, \
+            '第三下要点剧情页右上的「跳过」：%s' % (t.taps[2],)
+
+        # 之前看过的剧情：点「开始剧情」后游戏自己回地图，不能死等「跳过」
+        t2 = FakeTouch([map_f, detail_f, map_done, map_done])
+        ok2, why2 = scatter.open_story(t2, 'DS', 'ST-1', lambda *_: None)
+        assert ok2, why2
+        assert len(t2.taps) == 2, t2.taps
+
+        # ---- ⑤ run_stories：把地图上挂着的剧情关过掉，过完就没动作 ----
+        t3 = FakeTouch([map_f, detail_f, story_f, confirm_f, got_f,
+                        map_done, map_done])
+        n = scatter.run_stories(t3, 'DS', lambda *_: None)
+        assert n == 1, n
+        assert scatter.run_stories(FakeTouch([map_done]), 'DS',
+                                   lambda *_: None) == 0, '没有剧情关时不该有动作'
+
+        # ---- ⑥ 没标定/没解锁的战斗关：明确失败，且一次都不点 ----
+        # 这就是「MAA 作业集卡住」的正解：别把散点地图扔给 ClickStageName 干等。
+        class FakeEng:
+            stopped = False
+
+            def __init__(self, *a, **k):
+                self.chains = []
+
+            def open(self):
+                return self
+
+            def connect(self, *a, **k):
+                return True
+
+            def append(self, typ, params):
+                self.chains.append({'ok': True, 'why': ''})
+                return 1
+
+            def start(self):
+                return True
+
+            def wait(self, timeout=None, poll=1.0):
+                return True
+
+            def stop(self):
+                pass
+
+            def close(self):
+                pass
+
+        t4 = FakeTouch([map_done])
+        old = (stagenav.Touch, maacore.Engine, eventnav.run,
+               scatter.run_stories, maaplan._connection)
+        stagenav.Touch = lambda *a, **k: t4
+        maacore.Engine = FakeEng
+        eventnav.run = lambda *a, **k: (True, 'ok')
+        scatter.run_stories = lambda *a, **k: 0
+        maaplan._connection = lambda d, profile=None: {
+            'adb_path': 'adb', 'address': '127.0.0.1:5555',
+            'config': 'General', 'touch': 'MiniTouch', 'maa_dir': d}
+        try:
+            spec = {'maaDir': tmp, 'copilot': {},
+                    'copilotList': [{'filename': 'x.json',
+                                     'stage_name': 'DS-1',
+                                     'is_raid': False}]}
+            r = maaplan.run_scatter(spec, tid=None, timeout=60)
+            assert not r['ok'], r
+            assert '还没开放' in r['error'], r['error']
+            assert t4.taps == [], '没标定的关绝不能盲点：%s' % (t4.taps,)
+        finally:
+            (stagenav.Touch, maacore.Engine, eventnav.run,
+             scatter.run_stories, maaplan._connection) = old
+    finally:
+        scatter.time.sleep = old_sleep
+
+    # ---- ⑦ 活动主页 ≠ 地图：DS 的 base 在主页也有，不能拿它当锚 ----
+    ent = eventnav.ENTRIES['DS']
+    assert ent.get('map'), 'DS 要写 map 锚'
+    assert eventnav._on_map(map_f, ent) is True, '地图页必须判成「在地图上」'
+    assert eventnav._on_map(home_f, ent) is False, \
+        '活动主页没有「小仙女们的赠礼」，不能判成在地图上'
 
 
 def check_plan_env_gate(tmp):
