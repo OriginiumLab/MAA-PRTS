@@ -220,6 +220,41 @@ def stage_detail(stage_id):
     return None
 
 
+def stage_by_code(code):
+    """关卡代号 → 资源行（``DS-7`` / ``1-7`` / ``TL-EX-3``）
+
+    作业站的 ``stage_name`` 写的是**代号**，不是 stageId。以前 ``copilot``
+    直接拿它当 stageId 查 :func:`stage_detail`，一个都查不到，于是关键词
+    结果里这些关全是「没有名字 + 排序键 1e9」，列表按作业站接口顺序乱排
+    （2026-12-02 用户截图：DS-7、DS-8、DS-6、DS-5、DS-4、DS-1、DS-2）。
+
+    同名代号（老活动的 ``DS-1`` 是别的图）取**活动开始时间最晚**的那条：新
+    活动的关卡一定是最近开的，老复刻 / 老活动的同代号排在后面。
+    """
+    key = str(code or '').strip().upper()
+    if not key:
+        return None
+    with _lock:
+        if 'by_code' not in _cache:
+            idx = {}
+            for st in _stages(True):
+                c = (st.get('code') or '').upper()
+                if c:
+                    idx.setdefault(c, []).append(st)
+            _cache['by_code'] = idx
+        hits = _cache['by_code'].get(key) or []
+    if not hits:
+        return None
+    if len(hits) == 1:
+        return hits[0]
+    acts = activity_table()
+
+    def _start(st):
+        gid = st['stageId'].split('_')[0]
+        return (acts.get(gid) or {}).get('start') or 0
+    return max(hits, key=_start)
+
+
 def zone_activity() -> dict:
     """zoneId → 活动正式名（没有活动名就用 zone 名）
 
@@ -281,6 +316,17 @@ def resolve(keyword: str) -> dict:
     #    由 copilot.search 排序（磨难优先，简单垫底）
     hit = [s for s in stages if s['code'].lower() == low]
     if hit:
+        # 同一个代号可能被不同活动用过（act1dp 的 DS-1「午间休息！」和 2026-12
+        # 新活动 act56side 的 DS-1「小仙女」）：只留活动开得最晚的那组，不然
+        # 搜 DS-1 会摆出两行一模一样的代号，用户根本分不清该抄哪个
+        if len({x['zoneId'] for x in hit}) > 1:
+            _acts = activity_table()
+
+            def _start(x):
+                gid = x['stageId'].split('_')[0]
+                return (_acts.get(gid) or {}).get('start') or 0
+            _best = max(_start(x) for x in hit)
+            hit = [x for x in hit if _start(x) == _best]
         main = next((s for s in hit if s['difficulty'] == 'normal'), hit[0])
         return {'mode': 'stage', 'title': main['code'] + ' ' + main['name'],
                 'keyword': kw, 'stages': hit}

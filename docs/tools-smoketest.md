@@ -1069,3 +1069,13 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 - 源码里两处 `key='risky:%s'` 和 `_run_pending` 的 `s.approved = appr` 都在
   （少一处指纹就永远不生效，且很难在运行时看出来）。
 
+### B92 DS 作业按推图顺序跑 / 只替用户过 ST-1（2026-12-02）
+
+用户截图里搜活动名，作业站返回的关卡是 DS-7、DS-8、DS-6…DS-1、DS-2（接口按
+热度 / 时间混排）。散点地图是一关一关点进去的，顺序错了第一关就去点还没解锁的
+格子。这条用例钉三件事：
+
+- `scatter.sort_rows()` 把乱序代号排成 `ST-1 → TR-1 → DS-1 → DS-2 → …`，EX 排最后；
+- `LAYOUTS['DS']['story_keys']` 只有 `('ST-1',)`，`run_stories(only=...)` 在图上
+  同时挂着两个剧情节点时也只点 ST-1（用假 touch + 替换识别函数验证调用次数）；
+- `resources.stage_by_code('DS-7')` 能查到资源行（有关卡名和 flow 位置才排得出顺序）。

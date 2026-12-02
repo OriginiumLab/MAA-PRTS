@@ -1717,7 +1717,9 @@ def check_story_stages(_tmp):
     full = R._stages(True)
     assert all(not s['story'] for s in plain), '默认视图里混进了剧情关'
     stories = [s for s in full if s['story']]
-    assert len(stories) == 208, '剧情关应为 208 条，实际 %d' % len(stories)
+    # 2026-12-02 资源包同步到 2026.11.27：新活动 act56side 带 3 个剧情关
+    # （DS-ST-1/2/3），208 → 211
+    assert len(stories) == 211, '剧情关应为 211 条，实际 %d' % len(stories)
     assert len(full) - len(plain) == len(stories), '两个视图的差应正好是剧情关条数'
 
     # 剧情关代号精确命中：TL-ST-1 这种前缀不可能被章节抢占；
@@ -6194,10 +6196,25 @@ def check_event_os(tmp):
     assert eventnav.match_name('最新活动') == 'DS-1', '「最新活动」要给正在开的 DS，不是已结束的 OS'
     assert eventnav.active()[0]['prefix'] == 'DS', 'active() 里已结束的活动要排后面'
 
-    rows = {r['id']: r for r in resources.activity_list(40)}
-    assert rows.get('DS', {}).get('manual') is True, \
-        '上游资源包还没跟上时，快捷栏要手补当期活动（见 resources.EXTRA_ACTS）'
-    assert rows.get('DS', {}).get('count') == 0, '手补的活动没有关卡数，前端据此不显示「N 关」'
+    acts = resources.activity_list(40)
+    rows = {r['id']: r for r in acts}
+    # 2026-12-02 上游补齐 act56side：DS 的关数和名字都从资源包来，EXTRA_ACTS
+    # 那条手补自动让位（包里有同前缀关卡就不该再摆一条 count=0 的假活动）。
+    # 注意 id 是 act56side，按 prefix 找才稳
+    ds = next((r for r in acts if r.get('prefix') == 'DS'), {})
+    assert ds.get('count') == 9, 'DS 的关数要从资源包读（8 战斗 + TR-1）：%s' % ds
+    assert not ds.get('manual'), '包里有数据时手补要让位'
+    # 手补机制本身还要能用：拿一个包里绝对没有的前缀验，别绑在真实活动上
+    # （真实活动一旦进包，这条断言就会像 2026-12-02 这样突然失效）
+    old_extra = resources.EXTRA_ACTS
+    resources.EXTRA_ACTS = [{'prefix': 'ZZ', 'name': '测试活动',
+                             'start': 0, 'end': 0}]
+    try:
+        zz = {r['id']: r for r in resources.activity_list(40)}.get('ZZ') or {}
+    finally:
+        resources.EXTRA_ACTS = old_extra
+    assert zz.get('manual') is True, '上游资源包没跟上时，快捷栏要能手补当期活动'
+    assert zz.get('count') == 0, '手补的活动没有关卡数，前端据此不显示「N 关」'
     assert rows.get('act46side', {}).get('reprint') is False, \
         'OS 关卡结束后要撤掉复刻标记，否则它会一直顶在快捷栏最前面'
 
@@ -7469,7 +7486,9 @@ def check_scatter_stages(tmp):
         assert not r3['ok'], r3
         assert r3['stages_failed'][0]['stage'] == 'OS-S-2', r3
         assert r3['stage_trail'] == ['OS-S-1'], r3['stage_trail']
-        assert opened == [('S-2', False), ('S-1', False)], opened
+        # 作业行先按推图顺序排（2026-12-02）：S-1 在 S-2 前面，哪怕接口给的
+        # 是 S-2 先。S-2 点开了没进编队 → 记失败，S-1 照打
+        assert opened == [('S-1', False), ('S-2', False)], opened
 
         # ④ 用户点「停止挂机」：绝不是超时、也不记失败。
         #    2026-11-23 用户手动暂停，日志写「这一关超时（1200 秒）」——
@@ -9027,6 +9046,8 @@ def main():
                 lambda: check_one_confirm(tmp))
         r.check('B91 新活动散点地图（DS）：剧情关自动跳过 / 没解锁要说清楚',
                 lambda: check_ds_scatter_story(tmp))
+        r.check('B92 DS 作业按推图顺序跑 / 只替用户过 ST-1',
+                lambda: check_ds_order(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9211,6 +9232,61 @@ def check_ds_scatter_story(tmp):
     assert eventnav._on_map(map_f, ent) is True, '地图页必须判成「在地图上」'
     assert eventnav._on_map(home_f, ent) is False, \
         '活动主页没有「小仙女们的赠礼」，不能判成在地图上'
+
+
+def check_ds_order(tmp):
+    """B92 DS 作业按推图顺序跑 + 只替用户过 ST-1（2026-12-02）
+
+    用户截图里搜活动名，作业站返回的关卡是 DS-7、DS-8、DS-6…DS-1、DS-2：
+    接口按热度 / 时间混排。散点地图是一关一关点进去的，顺序错了第一关就会
+    去点还没解锁的格子。这条用例钉三件事：
+
+      · ``sort_rows`` 把乱序的代号排成 ST-1 → TR-1 → DS-1 → DS-2 → …；
+      · 布局里写死的 ``story_keys`` 只有 ST-1，``run_stories(only=...)``
+        在地图上还挂着别的剧情节点时也不许多点；
+      · 代号能查到资源行（``stage_by_code``），有关卡名和 flow 位置才排得出
+        推图顺序。
+    """
+    _reset_config(tmp)
+    from core import resources, scatter
+
+    rows = [{'stage_name': c} for c in
+            ('DS-7', 'DS-8', 'DS-6', 'DS-5', 'DS-4', 'DS-1', 'DS-2')]
+    got = [r['stage_name'] for r in scatter.sort_rows(rows)]
+    assert got == ['DS-1', 'DS-2', 'DS-4', 'DS-5', 'DS-6',
+                   'DS-7', 'DS-8'], got
+
+    rows = [{'stage_name': c} for c in
+            ('DS-1', 'DS-EX-2', 'DS-TR-1', 'DS-ST-1')]
+    got = [r['stage_name'] for r in scatter.sort_rows(rows)]
+    assert got == ['DS-ST-1', 'DS-TR-1', 'DS-1', 'DS-EX-2'], got
+
+    assert scatter.LAYOUTS['DS'].get('story_keys') == ('ST-1',), \
+        'DS 只该替用户过 ST-1'
+    row = resources.stage_by_code('DS-7')
+    assert row and (row.get('code') or '').upper() == 'DS-7', row
+
+    # 只过 ST-1：地图上认得到两个剧情节点时，也只点 ST-1
+    calls = []
+    old = (scatter.cells_of, scatter.node_kind, scatter.is_here,
+           scatter.open_story, scatter.time.sleep)
+
+    class T:
+        def shot(self):
+            return b'x'
+
+    scatter.cells_of = lambda d, p: {'ST-1': (11, 12), 'X-1': (21, 22)}
+    scatter.node_kind = lambda p, k: 'story'
+    scatter.is_here = lambda d, p: True
+    scatter.open_story = lambda t, p, k, log=None, pos=None: (
+        calls.append(k), (True, ''))[1]
+    scatter.time.sleep = lambda *a, **k: None
+    try:
+        n = scatter.run_stories(T(), 'DS', lambda *_: None, only=('ST-1',))
+    finally:
+        (scatter.cells_of, scatter.node_kind, scatter.is_here,
+         scatter.open_story, scatter.time.sleep) = old
+    assert n == 1 and calls == ['ST-1'], (n, calls)
 
 
 def check_plan_env_gate(tmp):
