@@ -7,10 +7,10 @@ import os
 import traceback
 import urllib.parse
 
-from . import (accounts, agent, appupdate, asstlog, autostart, copilot, gacha,
-               garrison, garrisonstat, maa, maaplan, mirror, multiacct, operbox,
-               packsync, paradox, resources, scheduler, settings, signin, skills,
-               sklogin, tasks, themes, training, updater, version, watch)
+from . import (accounts, agent, appupdate, asstlog, autostart, copilot, eftrain,
+               gacha, garrison, garrisonstat, maa, maaplan, mirror, multiacct,
+               operbox, packsync, paradox, resources, scheduler, settings, signin,
+               skills, sklogin, tasks, themes, training, updater, version, watch)
 
 WEB = settings.static_dir()
 
@@ -782,6 +782,25 @@ def api_training_refresh(_q, body):
         token=token, alias='', title='刷新练度 ' + (nick or file))}
 
 
+# ---------------------------------------------------------------- 终末地练度
+def api_eftrain(q, _body):
+    """终末地干员练度：等级/精英化/潜能/技能/天赋节点/武器/装备
+
+    与方舟练度不同，这份数据只能从森空岛拉（终末地没有 MAA 侧识别），
+    所以没缓存时返回 needSync=True，前端放一个「拉取练度」按钮。
+    """
+    return eftrain.view(_account_for(q.get('file')))
+
+
+def api_eftrain_refresh(_q, body):
+    """拉一次终末地练度（同步，一次请求就是整账号；813KB 大约 2 秒）
+
+    不走后台任务：没有翻页、没有分步，任务轮询那一套反而是负担。
+    """
+    file = _account_for((body or {}).get('file'))
+    return eftrain.fetch(file)
+
+
 # ---------------------------------------------------------------- 卫戍协议
 def api_garrison_status(q, _body):
     """速刷面板状态：环境（Node/核心）+ 从 MAA 配置抄的默认值 + 运行态
@@ -1179,6 +1198,8 @@ ROUTES = {
     '/api/garrison/stat': api_garrison_stat,
     '/api/training': api_training,
     '/api/training/refresh': api_training_refresh,
+    '/api/eftrain': api_eftrain,
+    '/api/eftrain/refresh': api_eftrain_refresh,
     '/api/garrison/download/start': api_garrison_download,
     '/api/garrison/opts': api_garrison_opts,
     '/api/garrison/test': api_garrison_test,

@@ -19,6 +19,13 @@ const S = {
   trRar: 0,          // 稀有度筛选：0 全部 / 6 / 5 / 4 / 3(=三星及以下)
   trQ: '',           // 搜索词（干员名 / 编号）
   trPage: 1,         // 分页（一页 60 行：420 个干员全渲染会拖慢滚动）
+  eftr: null,        // /api/eftrain 的最近一次响应（终末地练度：另有独立缓存目录）
+  eftrOf: {},        // file → 已加载过的终末地练度：切号/切 tab 回来直接复用
+  eftrBusy: false,   // 正在读缓存或现拉练度
+  efProf: 'all',     // 终末地职业筛选：all / 先锋 / 近卫 / …
+  efRar: 0,          // 终末地稀有度筛选：0 全部 / 6 / 5 / 4
+  efQ: '',           // 终末地干员搜索词
+  efWho: '',         // 详情页正在看的干员名（'' = 列表视图）
   signBusy: '',      // 正在跑哪一块签到：''/all/one——同一 token 并发签到会被风控，只能一个一个来
   gar: null,         // /api/garrison/status 的最近一次响应（当前账号那份）
   garOpts: {},       // file → 用户改过的速刷连接选项（没改过的账号用后端从 MAA 抄的默认值）
@@ -210,7 +217,7 @@ function waitPywebview(ms = 2000) {
 
 async function boot() {
   // 支持 ?mod=xxx 直达：做快捷方式用（作业获取是默认页，不用列进来）
-  const MODS_LINKABLE = ['gacha', 'signin', 'chat', 'garrison', 'training'];
+  const MODS_LINKABLE = ['gacha', 'signin', 'chat', 'garrison', 'training', 'eftrain'];
   try {
     const bridge = await waitPywebview();
     if (bridge) {
@@ -249,7 +256,23 @@ async function boot() {
     // ?mod=gacha 直接打开抽卡统计（做快捷方式用，和 ?q=TL-10 一样）
     // 其余情况模块显隐由 selectAccount → applyModuleAvailability 决定，别重复渲染
     const mod0 = new URLSearchParams(location.search).get('mod');
+    // ?mod=gacha&gview=rarity&gtab=weapon 直接落在指定视图（截图自测用，
+    // 和 ?mod=garrison&garview=stat 一个路子）。必须赶在 setModule 之前设，
+    // 否则 selectAccount 已经把 gachaTab 拨回 'char' 了。
+    if (mod0 === 'gacha') {
+      const _gq = new URLSearchParams(location.search);
+      const gv = _gq.get('gview'), gt = _gq.get('gtab');
+      if (GACHA_VIEWS.some(v => v[0] === gv)) S.gachaView = gv;
+      if (gt === 'weapon' || gt === 'char') S.gachaTab = gt;
+    }
     if (MODS_LINKABLE.includes(mod0)) setModule(mod0);
+    // ?mod=eftrain&who=骏卫 直接落在干员详情（截图自测用，和 gacha 的 gtab 一个路子）。
+    // 必须赶在 efEnsure 的异步回包之前设：renderEftrain 只清 who 再 paint，
+    // efPaint 见到 who 就画详情。
+    if (mod0 === 'eftrain') {
+      const who = new URLSearchParams(location.search).get('who');
+      if (who) { S.efWho = who; efPaint(); }
+    }
     // ?mod=garrison&garview=stat 直接落在战绩查询上（快捷方式 / 截图自测用）
     if (mod0 === 'garrison' && new URLSearchParams(location.search).get('garview') === 'stat') {
       S.garView = 'stat';
@@ -5260,13 +5283,17 @@ function currentGame() {
 
 function applyModuleAvailability() {
   const ef = currentGame() === 'endfield';
-  // 终末地账号只留助手与抽卡统计：作业获取、森空岛签到、卫戍协议三枚 tab 都不显示
+  // 终末地账号只留助手、抽卡统计、干员练度：作业获取、森空岛签到、卫戍协议、
+  // 方舟版练度（读 MAA 快照）都不显示
   // （签到本身支持终末地，全局签到照样会签，只是不给终末地账号开这块界面）
   ['copilot', 'signin', 'garrison', 'training'].forEach(m => {
     const b = $('.modtab[data-mod="' + m + '"]');
     if (b) b.hidden = ef;
   });
-  if (ef && S.module !== 'gacha' && S.module !== 'chat') {
+  // 终末地版练度：方舟账号下藏起来，两个「干员练度」tab 永远只有一个露头
+  const efb = $('.modtab[data-mod="eftrain"]');
+  if (efb) efb.hidden = !ef;
+  if (ef && S.module !== 'gacha' && S.module !== 'chat' && S.module !== 'eftrain') {
     S.gachaByGame = true;              // 终末地没有作业获取，只能看抽卡统计（记一笔是被账号逼的）
     setModule('gacha', true);
   } else if (!ef && S.gachaByGame) {
@@ -5287,6 +5314,8 @@ function applyModuleAvailability() {
   } else if (S.module === 'training') {
     S.trPage = 1;                      // 练度：换号回第 1 页，筛选条件留着
     renderTraining();
+  } else if (S.module === 'eftrain') {
+    renderEftrain();                   // 终末地练度：换号重读该账号那份缓存
   } else if (S.module === 'chat') {
     chatInit();                        // 换号后助手面板里的上下文提示要跟着变
     chatSideSwitch(S.current);         // 右栏进度日志也跟着换账号
@@ -5295,8 +5324,9 @@ function applyModuleAvailability() {
 
 function setModule(mod, byGame) {
   if (!byGame) S.gachaByGame = false;   // 用户自己点的模块，之后别被账号切走
-  // 助手跟游戏无关，终末地账号也能用，别被强行拽回抽卡统计
-  if (mod !== 'gacha' && mod !== 'chat' && currentGame() === 'endfield') mod = 'gacha';
+  // 助手跟游戏无关，终末地账号也能用；终端地练度只在终末地账号下有意义
+  if (mod !== 'gacha' && mod !== 'chat' && mod !== 'eftrain' && currentGame() === 'endfield') mod = 'gacha';
+  if (mod === 'eftrain' && currentGame() !== 'endfield') mod = 'copilot';
   S.module = mod;
   $$('.modtab').forEach(b => {
     const on = b.dataset.mod === mod && !b.disabled;
@@ -5307,12 +5337,14 @@ function setModule(mod, byGame) {
   const ct = $('#mod-chat');
   const ga = $('#mod-garrison');
   const tr = $('#mod-training');
+  const et = $('#mod-eftrain');
   if (cp) cp.hidden = mod !== 'copilot';
   if (gg) gg.hidden = mod !== 'gacha';
   if (sg) sg.hidden = mod !== 'signin';
   if (ct) ct.hidden = mod !== 'chat';
   if (ga) ga.hidden = mod !== 'garrison';
   if (tr) tr.hidden = mod !== 'training';
+  if (et) et.hidden = mod !== 'eftrain';
   // 抽卡统计/签到/助手/卫戍协议都用不到右栏作业集：收掉第三列，主区拿满宽度
   $('#app').classList.toggle('no-basket', mod !== 'copilot');
   if (mod !== 'copilot') toggleBasket(false);
@@ -5321,6 +5353,7 @@ function setModule(mod, byGame) {
   if (mod === 'garrison') { resetGarView(); paintGarView(); }
   else garStopPolling();
   if (mod === 'training') renderTraining();
+  if (mod === 'eftrain') renderEftrain();
   if (mod === 'chat') enterChat(); else leaveChat();
 }
 
@@ -6402,12 +6435,35 @@ function paintGacha(d) {
   paintGachaBody();
 }
 
-/* 干员头像：后端按需下载（/api/avatar/<charId>），拿不到就让 img 自己消失，
-   ::before 里的首字母露出来——不在前端判断加载状态，也不阻塞首屏。 */
+/* 干员 / 武器小图标的地址：id 前缀决定去哪儿取图。
+
+   chr_ / wpn_ 是终末地的干员 / 武器 id（抽卡记录里就是这个），走
+   /api/ef/img（后端按需下载 BeyondUID 素材，压成 WebP 落本地缓存）；
+   其余情况当方舟 charId，仍旧走 /api/avatar（PRTS 镜像）。
+
+   `big` 只对终末地干员有意义：取 700px 的高清头像做六星卡，小图标还是用
+   152×212 那张（6KB vs 35KB，一屏十几张，别为 30px 花 5 倍流量）。 */
+function opAvSrc(id, big) {
+  const sid = String(id || '');
+  if (!sid) return '';
+  // 前缀写得比「chr_ / wpn_」严一点：方舟的 charId 是 char_002_amiya，
+  // 终末地是 chr_0004_pelica / wpn_lance_0017，两边不会撞。
+  if (/^chr_\d{2,4}_/.test(sid)) {
+    return '/api/ef/img?k=' + (big ? 'splash' : 'char') + '&id=' + encodeURIComponent(sid);
+  }
+  if (/^wpn_[a-z]+_\d{2,4}$/.test(sid)) {
+    return '/api/ef/img?k=weapon&id=' + encodeURIComponent(sid);
+  }
+  return '/api/avatar/' + encodeURIComponent(sid);
+}
+
+/* 干员头像：后端按需下载，拿不到就让 img 自己消失，::before 里的首字母
+   露出来——不在前端判断加载状态，也不阻塞首屏。 */
 function opAv(id, name, rar, cls) {
   const ch = String(name || '?').replace(/[#＃].*$/, '').slice(0, 1) || '?';
-  const img = id
-    ? `<img src="/api/avatar/${encodeURIComponent(id)}" alt="" loading="lazy" onerror="this.remove()">`
+  const src = opAvSrc(id, false);
+  const img = src
+    ? `<img src="${src}" alt="" loading="lazy" onerror="this.remove()">`
     : '';
   return `<span class="op-av r${Number(rar) || 0}${cls ? ' ' + cls : ''}" data-ch="${esc(ch)}">${img}</span>`;
 }
@@ -6508,12 +6564,19 @@ function gachaRaritySec(cur, ef) {
       <span>${h.label}</span>
     </div>`).join('');
 
-  const wall = six.slice(0, 30).map(x => `
-    <div class="wall-item" title="${esc(x.charName)} · 第 ${x.pity} 抽">
-      ${opAv(x.charId, x.charName, 6)}
-      <span>${esc(x.charName)}</span>
+  // 六星墙：图卡比胶囊好认——直接上终末地高清头像（拿不到就露首字），
+  // 名字压在下面一行，new 角标贴右上角（2026-12-09 用户要「先完善抽卡界面
+  // 的显示」，小头像 + 立绘都在这儿用上了）。
+  const wall = six.slice(0, 30).map(x => {
+    const src = opAvSrc(x.charId, true);
+    const ch = String(x.charName || '?').replace(/[#＃].*$/, '').slice(0, 1) || '?';
+    return `<div class="wall-card" title="${esc(x.charName)} · 第 ${x.pity} 抽">
+      <span class="wall-pic"><i>${esc(ch)}</i>${src
+        ? `<img src="${src}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>
+      <b>${esc(x.charName)}</b>
       ${x.isNew ? '<i class="six-new">new</i>' : ''}
-    </div>`).join('');
+    </div>`;
+  }).join('');
 
   return `<div class="gacha-sec">
     <div class="gacha-sec-head"><b>星级分布</b><span>${esc(cur.firstAt)} — ${esc(cur.lastAt)}</span></div>
@@ -6530,7 +6593,7 @@ function gachaRaritySec(cur, ef) {
     </div>
     <div class="wall-wrap">
       <h4>六星干员<small>${six.length > 30 ? `最近 30 个（共 ${six.length} 个）` : `共 ${six.length} 个`}</small></h4>
-      <div class="six-wall">${wall || '<div class="panel-none">还没出过六星</div>'}</div>
+      <div class="six-wall cards">${wall || '<div class="panel-none">还没出过六星</div>'}</div>
     </div>
   </div>`;
 }
@@ -6962,6 +7025,377 @@ function trBind() {
   }
 }
 
+/* ------------------------------------------------------------ 终末地干员练度
+   终末地没有 MAA 侧识别，练度只能用自己的森空岛 token 去 card/detail 拉：
+   **一次请求就是整账号**（干员 + 技能 + 天赋节点 + 武器 + 装备 + 战术物品），
+   后端压成精简 JSON 落 config/eftrain/，前端平时只读缓存；点「刷新练度」
+   才再打一次网络（2~10 秒，取决于首帧要不要重新换 cred）。
+
+   排版照森空岛：列表是竖图卡片（等级排序 + 职业/稀有度筛选），点开是详情
+   ——左边立绘、右边技能四格 / 天赋阵列 / 武器 / 装备四槽 / 战术物品。 */
+const EF_PROF = ['先锋', '近卫', '重装', '突击', '术师', '辅助'];
+const EF_RAR = [[0, '全部'], [6, '六星'], [5, '五星'], [4, '四星']];
+
+function efRar(r) { return Math.max(0, Math.min(6, Number(r) || 0)); }
+
+/* 图标/立绘一律走官方 CDN 白名单代理（bbs.hycdn.cn 上有防盗链，直连会漏 referer）
+   `boxed=false` 对应竖图：后端只按宽度缩，不塞进正方形画布 */
+function efImg(u, s, boxed) {
+  if (!u) return '';
+  return '/api/gasset/img?u=' + encodeURIComponent(u) + '&s=' + (Number(s) || 96)
+    + (boxed === false ? '&box=0' : '');
+}
+
+function efImgTag(u, s, boxed, cls) {
+  if (!u) return '';
+  return `<img${cls ? ' class="' + cls + '"' : ''} src="${efImg(u, s, boxed)}"
+    alt="" loading="lazy" onerror="this.remove()">`;
+}
+
+/* 天赋节点只有 id 没有名字（``chr_0029_pograni_1``）。同组里 id 尾号会重复
+   （被动技能的 ``_0_2`` / ``_1_2`` 尾号都是 2），所以按顺序编号显示，
+   完整 id 放 title——不编造官方名，鼠标一悬停能看到原始 id 与阶层 */
+function efNodeNo(i) { return String(i + 1); }
+
+/* 突破节点 ``charBreak70`` → 「突破 70 级」 */
+function efBreakNode(id) {
+  const m = String(id || '').match(/^charBreak(\d+)$/);
+  return m ? '突破 ' + m[1] + ' 级' : String(id || '');
+}
+
+function efStars(r) {
+  return '★'.repeat(efRar(r));
+}
+
+function efFiltered() {
+  const d = S.eftr || {};
+  const q = String(S.efQ || '').trim().toLowerCase();
+  return (d.chars || []).filter(c => {
+    if (S.efProf !== 'all' && c.profession !== S.efProf) return false;
+    if (S.efRar && efRar(c.rarity) !== S.efRar) return false;
+    if (!q) return true;
+    return String(c.name || '').toLowerCase().includes(q);
+  });
+}
+
+function efChip(label, on, attr, value) {
+  return `<button class="tr-chip${on ? ' on' : ''}" ${attr}="${esc(String(value))}"
+    aria-pressed="${on ? 'true' : 'false'}">${esc(label)}</button>`;
+}
+
+function efPaintChips() {
+  const prof = $('#eftr-prof'), rar = $('#eftr-rar');
+  if (prof) {
+    prof.innerHTML = efChip('全部', S.efProf === 'all', 'data-efprof', 'all')
+      + EF_PROF.map(p => efChip(p, S.efProf === p, 'data-efprof', p)).join('');
+  }
+  if (rar) {
+    rar.innerHTML = EF_RAR.map(([v, n]) => efChip(n, S.efRar === v, 'data-efrar', v)).join('');
+  }
+}
+
+function efCardHtml(c) {
+  const r = efRar(c.rarity);
+  return `<button class="eft-card r${r}" data-efname="${esc(c.name)}">
+    ${efImgTag(c.avatarRt, 160, false, 'eft-pic')}
+    <span class="eft-lv">Lv.${c.level || '?'}</span>
+    ${c.evolve ? `<span class="eft-ev">E${c.evolve}</span>` : ''}
+    <span class="eft-cap"><b>${esc(c.name)}</b><i>${esc(c.profession || '')}</i></span>
+  </button>`;
+}
+
+function efSkillHtml(s) {
+  return `<div class="eft-skill" title="${esc(s.desc || '')}">
+    <span class="eft-skill-ico">${efImgTag(s.icon, 96)}</span>
+    <b>${esc(s.name)}</b>
+    <span class="eft-skill-lv">Lv.${s.level || 0}<i>/${s.max || '?'}</i></span>
+    <span class="eft-skill-type">${esc(s.type || '')}</span>
+  </div>`;
+}
+
+function efTalentHtml(t) {
+  const groups = (t && t.groups) || [];
+  if (!groups.length) return '<div class="eft-none">这个干员还没有天赋节点数据</div>';
+  return `<div class="eft-talents">${groups.map(g => `
+    <div class="eft-tgroup">
+      <span class="eft-tlabel">${esc(g.label)}</span>
+      <span class="eft-tnodes">${(g.nodes || []).map((n, i) =>
+        `<i class="eft-tnode" title="${esc(n)}">${esc(efNodeNo(i))}</i>`).join('')}</span>
+    </div>`).join('')}
+    ${t.break ? `<div class="eft-tbreak">突破节点 <b>${esc(efBreakNode(t.break))}</b></div>` : ''}
+  </div>`;
+}
+
+function efWeaponHtml(w) {
+  if (!w || !w.name) return '<div class="eft-none">没有装备武器</div>';
+  const sk = (w.skills || []).map(s =>
+    `<span class="eft-wsk"><b>${esc(s.name)}</b><i>${s.level}/${s.max}</i></span>`).join('');
+  const terms = ((w.gem && w.gem.terms) || []).map(t =>
+    `<span class="eft-gterm">${esc(t.name)}${t.cost ? ' · ' + t.cost : ''}</span>`).join('');
+  return `<div class="eft-weapon">
+    <div class="eft-wmain">
+      <span class="eft-wico r${efRar(w.rarity)}">${efImgTag(w.icon, 128)}</span>
+      <div class="eft-winfo">
+        <b>${esc(w.name)}</b>
+        <span class="eft-wsub">${esc(w.type || '')} · ${'★'.repeat(efRar(w.rarity))}</span>
+        <span class="eft-wlv">Lv.${w.level || '?'} · 精炼 ${w.refine || 0} · 突破 ${w.break || 0}</span>
+      </div>
+    </div>
+    <div class="eft-wskills">${sk}</div>
+    ${w.gem && w.gem.name ? `<div class="eft-gem">
+      <span class="eft-gemico">${efImgTag(w.gem.icon, 64)}</span>
+      <b>${esc(w.gem.name)}</b>${terms}</div>` : ''}
+  </div>`;
+}
+
+function efEquipHtml(list) {
+  const rows = (list || []);
+  if (!rows.length) return '<div class="eft-none">没有装备</div>';
+  return `<div class="eft-equips">${rows.map(e => `
+    <div class="eft-equip r${efRar(e.rarity)}">
+      <span class="eft-eico">${efImgTag(e.icon, 96)}</span>
+      <div class="eft-einfo">
+        <b>${esc(e.name)}</b>
+        <span class="eft-esub">${esc(e.type || '')}${e.suit ? ' · ' + esc(e.suit) : ''}</span>
+      </div>
+      <div class="eft-eright">
+        <span class="eft-elv">Lv.${esc(String(e.level || '?'))}</span>
+        <span class="eft-eenh">${(e.enhance || []).map(n => `<i>${n || 0}</i>`).join('')}</span>
+      </div>
+    </div>`).join('')}</div>`;
+}
+
+function efTacticalHtml(t) {
+  if (!t || !t.name) return '';
+  return `<div class="eft-tact">
+    <span class="eft-tico r${efRar(t.rarity)}">${efImgTag(t.icon, 96)}</span>
+    <div class="eft-tinfo">
+      <b>${esc(t.name)}</b>
+      ${t.active ? `<span class="eft-tsub">${esc(t.active)}</span>` : ''}
+      ${t.passive ? `<span class="eft-tsub dim">${esc(t.passive)}</span>` : ''}
+    </div>
+  </div>`;
+}
+
+function efDetailHtml(c) {
+  const r = efRar(c.rarity);
+  return `<div class="eft-dtop">
+    <button class="ghost-btn" id="eft-back">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 5l-7 7 7 7"/>
+      </svg>
+      返回列表
+    </button>
+  </div>
+  <div class="eft-hero${' r' + r}">
+    <div class="eft-hero-pic">${efImgTag(c.avatarRt, 512, false)}</div>
+    <div class="eft-hero-info">
+      <div class="eft-hero-name">${esc(c.name)}<span class="eft-hero-stars">${efStars(r)}</span></div>
+      <div class="eft-hero-tags">
+        <span class="eft-tag">${esc(c.profession || '—')}</span>
+        <span class="eft-tag">${esc(c.property || '—')}</span>
+        <span class="eft-tag dim">${esc(c.weaponType || '—')}</span>
+      </div>
+      <div class="eft-hero-lv"><b>${c.level || '?'}</b><i>LEVEL</i></div>
+      <div class="eft-hero-meta">
+        <span>精英化 <b>${c.evolve || 0}</b></span>
+        <span>潜能 <b>${c.potential || 0}</b></span>
+      </div>
+    </div>
+  </div>
+  <div class="eft-sec">
+    <h4>技能</h4>
+    <div class="eft-skills">${(c.skills || []).map(efSkillHtml).join('') || '<div class="eft-none">没有技能数据</div>'}</div>
+  </div>
+  <div class="eft-sec">
+    <h4>天赋阵列</h4>
+    ${efTalentHtml(c.talent)}
+  </div>
+  <div class="eft-cols">
+    <div class="eft-sec">
+      <h4>武器</h4>
+      ${efWeaponHtml(c.weapon)}
+    </div>
+    <div class="eft-sec">
+      <h4>装备</h4>
+      ${efEquipHtml(c.equips)}
+      ${efTacticalHtml(c.tactical)}
+    </div>
+  </div>`;
+}
+
+function efPaint() {
+  const d = S.eftr;
+  const sub = $('#eftr-sub'), tip = $('#eftr-tip'), count = $('#eftr-count');
+  const grid = $('#eftr-grid'), det = $('#eftr-detail'), foot = $('#eftr-foot');
+  const acc = currentAccount();
+
+  if (sub) {
+    if (!d || d.needSync) {
+      sub.textContent = S.eftrBusy ? '拉取中…' : (acc ? acc.nickName : '未选择账号');
+    } else {
+      const b = d.base || {};
+      sub.textContent = ['终末地', b.level ? 'Lv' + b.level : '',
+        `${(d.chars || []).length} 名干员`,
+        d.syncedAt ? '同步于 ' + fmtSync(d.syncedAt) : ''].filter(Boolean).join(' · ');
+    }
+  }
+  if (!grid) return;
+
+  // 没有缓存 / 没 token：给一个能点的空状态，别让人对着一片空白
+  if (!d || d.needSync) {
+    if (det) det.hidden = true;
+    grid.hidden = false;
+    const noToken = d && d.hasToken === false;
+    grid.innerHTML = `<div class="eft-empty">
+      <h3>${S.eftrBusy ? '正在从森空岛拉练度…' : (noToken ? '这个账号没有森空岛 token' : '还没有练度数据')}</h3>
+      <p>${noToken
+        ? 'MAA 导入的账号读不到终末地的练度，需要先在设置里给这个账号粘一次森空岛 token（和抽卡统计用的是同一个）。'
+        : '终末地的练度不在本地 MAA 里，只能用自己的 token 去森空岛拉一次：整账号一次请求，2~10 秒。'}</p>
+      ${noToken ? '' : `<button class="ghost-btn mint" id="eft-pull">${S.eftrBusy ? '拉取中…' : '拉取练度'}</button>`}
+    </div>`;
+    const b = $('#eft-pull');
+    if (b) b.addEventListener('click', efRefresh);
+    if (tip) tip.textContent = '';
+    if (count) count.textContent = '';
+    if (foot) foot.textContent = '';
+    return;
+  }
+
+  const rows = efFiltered();
+  if (count) count.textContent = `${rows.length} / ${(d.chars || []).length}`;
+  if (tip) {
+    tip.textContent = (d.base && d.base.saveTime)
+      ? '存档时间 ' + fmtSync(new Date(d.base.saveTime * 1000).toISOString())
+      : '';
+  }
+
+  const who = S.efWho && (d.chars || []).find(c => c.name === S.efWho);
+  if (who) {
+    grid.hidden = true;
+    if (det) {
+      det.hidden = false;
+      det.innerHTML = efDetailHtml(who);
+      const back = $('#eft-back');
+      if (back) back.addEventListener('click', () => { S.efWho = ''; efPaint(); });
+      det.scrollTop = 0;
+    }
+    if (foot) foot.textContent = '';
+    return;
+  }
+
+  grid.hidden = false;
+  if (det) det.hidden = true;
+  grid.innerHTML = rows.length
+    ? rows.map(efCardHtml).join('')
+    : '<div class="eft-empty"><h3>没有符合条件的干员</h3><p>换个职业 / 稀有度，或者清掉搜索词。</p></div>';
+  if (foot) {
+    const pro = (d.chars || []).filter(c => efRar(c.rarity) === 6).length;
+    foot.textContent = `${(d.chars || []).length} 名干员 · 六星 ${pro}`;
+  }
+}
+
+function renderEftrain() {
+  const acc = currentAccount();
+  const btn = $('#btn-eftr-refresh');
+  if (btn) {
+    btn.disabled = !acc || !acc.hasToken || S.eftrBusy;
+    btn.title = !acc ? '先在左侧选一个账号'
+      : (!acc.hasToken ? '这个账号没有森空岛 token（MAA 导入的号读不到终末地练度）'
+        : '用这个账号的 token 从森空岛拉一次整账号练度');
+  }
+  efPaintChips();
+  S.efWho = '';                       // 换账号回列表，别停在上一张详情里
+  S.eftr = S.eftrOf[S.current] || null;
+  efPaint();
+  if (!S.eftr) efEnsure(false);
+}
+
+let _efSeq = 0;
+
+async function efEnsure(force) {
+  if (!S.current) return;
+  if (!force && S.eftrOf[S.current]) { S.eftr = S.eftrOf[S.current]; efPaint(); return; }
+  const f = S.current;
+  const seq = ++_efSeq;
+  S.eftrBusy = true;
+  efPaint();
+  try {
+    const d = await api('/api/eftrain?file=' + encodeURIComponent(f));
+    if (seq !== _efSeq || f !== S.current) return;
+    S.eftrOf[f] = d;
+    S.eftr = d;
+  } catch (e) {
+    if (f === S.current) toast('读取终末地练度失败：' + e.message, 'err', 5000);
+  } finally {
+    S.eftrBusy = false;
+    if (seq === _efSeq && f === S.current) {
+      efPaint();
+      const btn = $('#btn-eftr-refresh');
+      if (btn) btn.disabled = !(currentAccount() || {}).hasToken;
+    }
+  }
+}
+
+/* 现拉一次：同步请求（不像方舟那边要轮询后台任务），按钮转圈就是进度 */
+async function efRefresh() {
+  if (S.eftrBusy || !S.current) return;
+  const f = S.current;
+  const btn = $('#btn-eftr-refresh'), tip = $('#eftr-tip');
+  S.eftrBusy = true;
+  if (btn) { btn.disabled = true; btn.classList.add('busy'); }
+  if (tip) tip.textContent = '正在从森空岛拉练度…';
+  efPaint();
+  try {
+    const d = await api('/api/eftrain/refresh', { file: f });
+    S.eftrOf[f] = d;
+    if (f === S.current) { S.eftr = d; S.efWho = ''; toast('练度已更新'); }
+  } catch (e) {
+    toast('拉取练度失败：' + e.message, 'err', 8000);
+  } finally {
+    S.eftrBusy = false;
+    if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
+    if (tip) tip.textContent = '';
+    if (f === S.current) efPaint();
+  }
+}
+
+function efBind() {
+  const box = $('#mod-eftrain');
+  if (!box) return;
+  box.addEventListener('click', e => {
+    const p = e.target.closest('[data-efprof]');
+    if (p) {
+      S.efProf = p.dataset.efprof;
+      efPaintChips();
+      efPaint();
+      return;
+    }
+    const r = e.target.closest('[data-efrar]');
+    if (r) {
+      S.efRar = Number(r.dataset.efrar) || 0;
+      efPaintChips();
+      efPaint();
+      return;
+    }
+    const card = e.target.closest('[data-efname]');
+    if (card) {
+      S.efWho = card.dataset.efname;
+      efPaint();
+      return;
+    }
+    if (e.target.closest('#btn-eftr-refresh')) efRefresh();
+  });
+  const q = $('#eftr-search');
+  if (q) {
+    q.addEventListener('input', () => {
+      S.efQ = q.value;
+      efPaint();
+    });
+  }
+}
+
+
 /* ------------------------------------------------------------ 事件绑定 */
 function bindGlobal() {
   $('#btn-next').addEventListener('click', () => {
@@ -6998,6 +7432,7 @@ function bindGlobal() {
   $('#btn-sign-one').addEventListener('click', () => signinRun('one'));
 
   trBind();   // 干员练度：职业/稀有度筛选、搜索、分页、刷新
+  efBind();   // 终末地练度：筛选、搜索、卡片进详情、刷新
 
   // 卫戍协议：速刷 / 战绩查询两个视图
   $$('.gar-tab').forEach(b => b.addEventListener('click', () => {

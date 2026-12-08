@@ -219,6 +219,22 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, api.MIME.get('.' + ext, 'application/octet-stream'),
                    cache='public, max-age=604800')
 
+    def _ef_img(self, q):
+        """终末地素材：/api/ef/img?k=char|splash|weapon&id=<charId|weaponId>
+
+        抽卡页一屏十几张小图，按需下载压成 WebP 落 ``config/cache/ef/``。
+        取不到就 404（前端 img onerror 回落首字母块），跟 /api/avatar 同一个
+        口径——别冒泡成 500 把日志刷满。
+        """
+        from core import efart
+        try:
+            data, ext = efart.fetch(q.get('k'), q.get('id'))
+        except Exception:
+            self._send(404, b'not found', 'text/plain; charset=utf-8')
+            return
+        self._send(200, data, api.MIME.get('.' + ext, 'image/webp'),
+                   cache='public, max-age=604800')
+
     def _gasset_img(self, q):
         """官方 CDN 图标代理：/api/gasset/img?u=<CDN 地址>&s=<边长>
 
@@ -228,8 +244,9 @@ class Handler(BaseHTTPRequestHandler):
         卫戍协议那套走的是 /api/garrison/img 这个老名字，两个路径同一份实现。
         """
         from core import gasset
+        boxed = str(q.get('box', '1')).strip().lower() not in ('0', 'false', 'no')
         try:
-            data, ext = gasset.fetch(q.get('u'), q.get('s'))
+            data, ext = gasset.fetch(q.get('u'), q.get('s'), boxed)
         except Exception:
             self._send(404, b'not found', 'text/plain; charset=utf-8')
             return
@@ -243,6 +260,9 @@ class Handler(BaseHTTPRequestHandler):
         q, path = self._query()
         if path.startswith('/themes/'):
             self._theme(path)
+            return
+        if path == '/api/ef/img':
+            self._ef_img(q)
             return
         if path in ('/api/garrison/img', '/api/gasset/img'):
             self._gasset_img(q)
