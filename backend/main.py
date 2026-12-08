@@ -244,8 +244,9 @@ class Handler(BaseHTTPRequestHandler):
         卫戍协议那套走的是 /api/garrison/img 这个老名字，两个路径同一份实现。
         """
         from core import gasset
+        boxed = str(q.get('box', '1')).strip().lower() not in ('0', 'false', 'no')
         try:
-            data, ext = gasset.fetch(q.get('u'), q.get('s'))
+            data, ext = gasset.fetch(q.get('u'), q.get('s'), boxed)
         except Exception:
             self._send(404, b'not found', 'text/plain; charset=utf-8')
             return

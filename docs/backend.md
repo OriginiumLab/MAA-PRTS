@@ -2720,6 +2720,67 @@ potential / skillLevel / favor`，`skills[]` 是 `{id, name, mastery}`（mastery
 同一条链路：`alias=''` 交给 `merge_preserved` 保留用户备注，`skd` 段不重写。
 **同一个 token 下的多个角色会一起刷新**——森空岛本来就是按 token 走绑定列表的。
 
+## 终末地干员练度（`eftrain.py`，2026-12-09）
+
+方舟那套读账号快照（MAA 识别 / token 同步），**终末地没有 MAA 侧识别**，所以
+这个模块只有一条路：用用户自己的森空岛 token 去打森空岛的卡片详情接口。
+
+```
+森空岛 token ──grant + cred（core.skland 的签名链）──▶
+GET /api/v1/game/endfield/card/detail?roleId=<roleId>&serverId=<serverId>
+    header: sk-game-role: 3_<roleId>_<serverId>
+```
+
+**一次请求就是整账号**（2026-12-08 实测 813KB）：`chars` 里 33 个干员全带着
+等级、精英化、潜能、四个技能、天赋节点、武器（含三个武器技能等级与基质）、
+四个装备槽（含三段强化）、战术物品。所以没有翻页、没有分步，也就不走后台
+任务——直接同步拉，压成精简 JSON 落 `config/eftrain/<账号>.json`（223KB），
+之后纯读缓存；界面上的「刷新练度」才再打一次网络（首次换 cred 大约 5~10 秒）。
+
+### 身份放哪（最容易踩的一脚）
+
+`roleId` / `serverId` 既要写进 **query**，也要写进 header `sk-game-role`
+（`3_<roleId>_<serverId>`，`3` 是终末地的 gameId）。**传账号 uid 拿不到数据**：
+服务端 HTTP 200 + `code: 0`，`data.detail` 是 `null`——看着像成功，其实是
+「这个角色不存在」。所以 `fetch()` 里 `detail.chars` 为空一律当失败抛出去，
+不能当「这个号没有干员」。
+
+终末地签到那套（`signin.py`）用的是同一个 header，区别是签到只认 header
+不吃 query——两边都带上最省心。
+
+### 字段映射的四个坑
+
+| 坑 | 原始长什么样 | 怎么办 |
+|---|---|---|
+| 稀有度两种口径 | 干员/武器 `{"key":"rarity_6","value":"6"}`；装备/战术物品 `{"key":"equip_rarity_5","value":"金色品质"}` | 一律从 **key 尾巴**抠数字（`_rarity()`），按 value 解析装备全是 0 星 |
+| 技能等级不在技能上 | `charData.skills[].level` 没有；等级在 `userSkills[<skillId>].level` | 用 skillId 对一遍；顺序按 `普通攻击 → 战技 → 连携技 → 终结技` 重排（接口给的是乱序） |
+| 天赋只有 id | `talent.attrNodes` / `latestPassiveSkillNodes` … 全是 `chr_0029_pograni_1` 这种 | 游戏配置表镜像里**没有**对应表，所以界面只按四类分组列节点（顺序编号，完整 id 进 title），**不编造名字** |
+| 描述是富文本 | `使用后，每秒回复<@ba.vup>{triggerheal:0}</>点…` | `_text()` 去标签 + 用 `*Params` 填占位符；填不上就留空，绝不把 `{atk_scale:0}` 糊到界面上 |
+
+空槽（`armEquip: {}` 之类）不占位，直接跳过；`weapon.gem.icon` 常常是空串，
+前端就只显示基质名与三条词条。
+
+### 图标与立绘
+
+全部来自接口自己给的 `bbs.hycdn.cn` 直链（干员 `avatarSqUrl` 144×144、
+`avatarRtUrl` 396×554 当立绘、技能 `iconUrl` 160×160、装备/武器/战术物品同理），
+走 `/api/gasset/img` 白名单代理压 WebP，**安装包零增长**。
+
+`gasset.fetch(url, size, boxed=True)` 这轮加了 `boxed`：方图标仍旧塞进正方形
+画布，竖图（立绘）`boxed=False` **只按宽度等比缩**（396×554 → 256×358）。
+`&box=0` 就是它，缓存键里带 `b/f` 标记，两种压法不会互相顶掉。尺寸档同时
+放开到 160 / 256 / 512。
+
+### 接口
+
+| 接口 | 作用 |
+|---|---|
+| `GET /api/eftrain?file=<账号>` | 读缓存：`base / chars / syncedAt`；没缓存回 `needSync: true`（前端放「拉取练度」按钮） |
+| `POST /api/eftrain/refresh` | 现拉一次（同步返回整份数据，失败抛原因） |
+
+缓存带 `version`（`CACHE_VERSION`），版本不对当没有——字段结构改了就整份重拉，
+不做逐字段兼容。
+
 ## 账号头像设置（`acctAvatar`，2026-11-29）
 
 森空岛的 `player/info` 其实一直给了两样东西，以前只用了一样：

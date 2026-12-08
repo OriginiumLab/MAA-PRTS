@@ -1139,3 +1139,29 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 
 **不联网**：真正的下载在界面自测里验（22 个干员全命中、37 把武器缺 1 把新六星
 `wpn_lance_0017`），冒烟只跑纯逻辑，断网也能绿。
+
+### B96 终末地练度：整账号一次拉 / 字段精简 / 竖图保比例（2026-12-09）
+
+终末地没有 MAA 侧识别，练度只能用自己的森空岛 token 打
+`/api/v1/game/endfield/card/detail`。这条用例钉 `core/eftrain.py` 的纯逻辑：
+
+- **字段映射**：稀有度两种口径都要认——干员/武器在 `{"key":"rarity_6","value":"6"}`，
+  装备/战术物品却是 `{"key":"equip_rarity_5","value":"金色品质"}`，数字只在 key
+  尾巴上（按 value 解析装备会全变 0 星）。
+- **技能等级对齐**：`charData.skills` 只有名字和图标，等级在 `userSkills[<skillId>]`；
+  乱序喂进去，输出必须是 `普通攻击 → 战技 → 连携技 → 终结技` 且等级一一对上。
+- **天赋只留有的组**：`latestFactorySkillNodes` 是空数组时该组要消失；
+  `charBreak70` 原样留在 `talent.break`。
+- **空槽不占位**：`armEquip: {}` 之类跳过，四槽只出真实装备的；三段强化读
+  `enhance{"1","2","3"}`。
+- **富文本清洗**：`使用后，每秒回复<@ba.vup>{triggerheal:0}</>点…` →
+  `使用后，每秒回复391点生命值。`（占位符用 `*Params` 填）。
+- **缓存判定**：没缓存 `needSync: true`；落盘后读回整份；`version` 不对当没有。
+  账号文件读不到也不能抛（`view()` 会 500），照回 `needSync`。
+- **守卫**：方舟账号 / 没 token 一律 `ValueError` 说清原因，**不打网络**。
+- **竖图保比例**：`gasset._to_webp(raw, 256, False)` 对 396×554 出 **256×358**，
+  `boxed=True` 才塞进 256×256；`_key` 必须带 boxed 标记（两种压法不互相顶缓存），
+  `SIZES` 里有 256 / 512。
+- **接线**：`/api/eftrain` / `/api/eftrain/refresh` 在 `ROUTES` 里，`index.html` 有
+  `data-mod="eftrain"` 与 `#mod-eftrain`，`app.js` 有 `renderEftrain` / `eft-card` /
+  `&box=0`，`style.css` 有 `.eft-grid[hidden]`（显式 display 会盖掉 `[hidden]`）。

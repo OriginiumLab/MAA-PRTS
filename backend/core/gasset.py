@@ -25,7 +25,8 @@ import urllib.request
 from . import net, settings
 
 ALLOWED_HOSTS = ('web.hycdn.cn', 'bbs.hycdn.cn')
-SIZES = (32, 48, 64, 96, 128)      # 只认这几档，避免 ?s=9999 被当成压图机
+SIZES = (32, 48, 64, 96, 128, 160, 256, 512)   # 只认这几档，避免 ?s=9999 被当成压图机
+# 256/512 给终末地练度的竖图（立绘 396×554）用；160 给 144×144 的方形头像
 TIMEOUT = 12
 MIN_BYTES = 64
 MAX_BYTES = 2 * 1024 * 1024
@@ -67,8 +68,10 @@ def _size(n) -> int:
     return n if n in SIZES else 64
 
 
-def _key(url: str, size: int) -> str:
-    return hashlib.sha1(('%s|%d' % (url, size)).encode('utf-8')).hexdigest()[:20]
+def _key(url: str, size: int, boxed: bool = True) -> str:
+    """缓存键要带 boxed：同一张竖图「裁成方」和「保比例」是两份文件"""
+    return hashlib.sha1(('%s|%d|%s' % (url, size, 'b' if boxed else 'f'))
+                        .encode('utf-8')).hexdigest()[:20]
 
 
 def _path_of(key: str) -> tuple:
@@ -115,14 +118,19 @@ def _get(url: str) -> bytes:
             time.sleep(0.35)
 
 
-def _to_webp(raw: bytes, size: int) -> bytes:
+def _to_webp(raw: bytes, size: int, boxed: bool = True) -> bytes:
     try:
         from PIL import Image
         im = Image.open(io.BytesIO(raw))
         if im.mode not in ('RGBA', 'RGB'):
             im = im.convert('RGBA')
+        if not boxed:
+            # 竖图（终末地立绘 396×554）：只按宽度缩，保持比例；塞进方框会上下留白
+            if im.width != size:
+                h = max(1, round(im.height * size / float(im.width)))
+                im = im.resize((size, h), Image.LANCZOS)
         # 图标都是正方形容器，直接按长边缩到 size，别拉伸
-        if im.width != size or im.height != size:
+        elif im.width != size or im.height != size:
             im.thumbnail((size, size), Image.LANCZOS)
             canvas = Image.new('RGBA', (size, size), (0, 0, 0, 0))
             canvas.paste(im.convert('RGBA'),
@@ -146,16 +154,18 @@ def _save(key: str, data: bytes, ext: str) -> None:
     os.replace(tmp, dst)
 
 
-def fetch(url: str, size=64) -> tuple:
+def fetch(url: str, size=64, boxed=True) -> tuple:
     """取一张图标：返回 (字节, 扩展名)；拿不到抛 KeyError
 
     同一张图的并发请求只下一次：一屏列表会同时发几十个 img 请求。
+    ``boxed=False`` 用于竖图：只按宽度缩，不塞进正方形画布。
     """
     url = normalize(url)
     if not url:
         raise KeyError('图标地址不允许')
     size = _size(size)
-    key = _key(url, size)
+    boxed = bool(boxed)
+    key = _key(url, size, boxed)
 
     p, ext = _path_of(key)
     if p:
@@ -180,7 +190,7 @@ def fetch(url: str, size=64) -> tuple:
             _neg[key] = time.time() + NEG_TTL
             raise KeyError('图标不是图片')
 
-        data = _to_webp(raw, size)
+        data = _to_webp(raw, size, boxed)
         out_ext = 'webp'
         if not data:
             data, out_ext = raw, _kind(raw)     # 转不了就存原图

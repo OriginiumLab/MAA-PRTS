@@ -3639,6 +3639,218 @@ body.drawer-open .basket-fab { opacity: 0; pointer-events: none; transform: scal
 /* 刷新练度：转起来表示在等后台同步 */
 #btn-tr-refresh.busy svg { animation: spin 1s linear infinite; }
 
+/* ============================================================ 终末地干员练度 */
+/* 排版照森空岛：列表是竖图卡片（等级排序 + 职业/稀有度筛选），点开是详情
+   ——左立绘、右技能四格 / 天赋阵列 / 武器 / 装备四槽 / 战术物品。
+   竖图用 /api/gasset/img?...&box=0（只按宽度缩，不塞方框），方图标仍是默认 box。 */
+#mod-eftrain { --eft-card: 106px; }
+
+.eft-body { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 4px 2px 0; }
+/* 显式 display 会盖掉浏览器默认的 [hidden]，详情/列表互斥时得自己声明 */
+.eft-grid[hidden], .eft-detail[hidden] { display: none; }
+
+.eft-grid {
+  display: grid; gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(var(--eft-card), 1fr));
+}
+.eft-card {
+  position: relative; display: block; padding: 0; overflow: hidden; cursor: pointer;
+  border-radius: 12px; border: 1px solid var(--line);
+  background: rgba(var(--tint), 0.04); text-align: left;
+  transition: transform .12s ease, border-color .12s ease;
+}
+.eft-card:hover { transform: translateY(-2px); border-color: rgba(var(--mint-rgb), .38); }
+.eft-card .eft-pic {
+  display: block; width: 100%; height: auto; aspect-ratio: 396 / 554;
+  object-fit: cover; object-position: top center;
+  background: linear-gradient(165deg, rgba(var(--tint), 0.10), rgba(var(--tint), 0.02));
+}
+.eft-card.r6 { border-color: rgba(255, 207, 107, .34); }
+.eft-card.r5 { border-color: rgba(233, 208, 122, .26); }
+.eft-card.r4 { border-color: rgba(192, 132, 252, .22); }
+.eft-card .eft-lv {
+  position: absolute; left: 6px; bottom: 30px; padding: 1px 5px;
+  border-radius: 5px; font-size: 10.5px; font-weight: 650; color: #fff;
+  background: rgba(6, 10, 16, 0.52); font-variant-numeric: tabular-nums;
+}
+.eft-card .eft-ev {
+  position: absolute; top: 6px; right: 6px; padding: 1px 5px;
+  border-radius: 5px; font-size: 10px; font-weight: 650; color: #1a1305;
+  background: linear-gradient(160deg, #ffd479, #f0a94f);
+}
+.eft-card .eft-cap {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 4px;
+  padding: 16px 7px 6px;
+  background: linear-gradient(180deg, transparent, rgba(6, 10, 16, 0.68) 52%);
+}
+.eft-card .eft-cap b {
+  font-size: 11.5px; font-weight: 650; color: #fff;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.eft-card .eft-cap i { font-size: 10px; font-style: normal; color: rgba(206, 214, 226, .72); flex: 0 0 auto; }
+
+.eft-empty {
+  padding: 60px 20px; text-align: center;
+  font-size: 12px; color: var(--text-3); line-height: 1.9;
+}
+.eft-empty h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; color: var(--text-2); }
+.eft-empty p { max-width: 520px; margin: 0 auto 14px; }
+.eft-none { font-size: 11.5px; color: var(--text-3); }
+
+/* ---- 详情 ---- */
+.eft-detail { display: flex; flex-direction: column; gap: 14px; padding-bottom: 10px; }
+.eft-dtop { display: flex; }
+.eft-hero {
+  display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 0;
+  overflow: hidden; border-radius: 14px; border: 1px solid var(--line);
+  background: linear-gradient(120deg, rgba(var(--tint), 0.07), rgba(var(--tint), 0.02));
+}
+.eft-hero-pic { position: relative; overflow: hidden; background: rgba(var(--tint), 0.05); min-height: 300px; }
+.eft-hero-pic img {
+  position: absolute; inset: 0;
+  display: block; width: 100%; height: 100%;
+  object-fit: cover; object-position: top center;
+}
+.eft-hero-info {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 20px 20px 18px 18px; min-width: 0;
+}
+.eft-hero-name {
+  display: flex; align-items: baseline; gap: 10px;
+  font-size: 24px; font-weight: 700; color: var(--text);
+}
+.eft-hero-stars { font-size: 13px; letter-spacing: 2px; color: var(--star); }
+.eft-hero-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.eft-tag {
+  padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line);
+  font-size: 11px; color: var(--text-2); background: rgba(var(--tint), 0.045);
+}
+.eft-tag.dim { color: var(--text-3); }
+.eft-hero-lv { display: flex; align-items: baseline; gap: 8px; }
+.eft-hero-lv b { font-size: 38px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.eft-hero-lv i { font-size: 10px; font-style: normal; letter-spacing: .18em; color: var(--text-3); }
+.eft-hero-meta { display: flex; gap: 16px; font-size: 12px; color: var(--text-3); }
+.eft-hero-meta b { margin-left: 4px; color: var(--text); font-weight: 650; }
+
+.eft-sec {
+  padding: 12px 14px 14px; border-radius: 12px; border: 1px solid var(--line);
+  background: rgba(var(--tint), 0.018);
+}
+.eft-sec > h4 {
+  margin: 0 0 10px; font-size: 12px; font-weight: 650;
+  color: var(--text-2); letter-spacing: .04em;
+}
+.eft-cols { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; }
+
+/* 技能四格：圆图标 + 名字 + Lv */
+.eft-skills { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.eft-skill { display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
+.eft-skill-ico {
+  width: 56px; height: 56px; border-radius: 50%; overflow: hidden;
+  display: grid; place-items: center;
+  border: 1px solid var(--line);
+  /* 技能图标是白色线条 + 透明底（游戏里配深色皮肤）：浅色主题下必须自带
+     深底，否则白图标直接糊进页面——这是图不是字，两个主题都用同一个深色圆 */
+  background: rgba(14, 20, 30, 0.72);
+}
+.eft-skill-ico img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.eft-skill > b { font-size: 12px; font-weight: 600; color: var(--text); line-height: 1.3; }
+.eft-skill-lv { font-size: 11.5px; color: var(--mint); font-variant-numeric: tabular-nums; }
+.eft-skill-lv i { font-style: normal; color: var(--text-3); }
+.eft-skill-type { font-size: 10.5px; color: var(--text-3); }
+
+/* 天赋阵列：只有节点 id（接口没给名字），按四类分组、尾号当阶层 */
+.eft-talents { display: flex; flex-direction: column; gap: 8px; }
+.eft-tgroup { display: flex; align-items: center; gap: 12px; }
+.eft-tlabel { flex: 0 0 auto; width: 72px; font-size: 11.5px; color: var(--text-3); }
+.eft-tnodes { display: flex; gap: 6px; flex-wrap: wrap; }
+.eft-tnode {
+  width: 26px; height: 26px; border-radius: 8px;
+  display: grid; place-items: center;
+  font-size: 11px; font-style: normal; font-weight: 650; color: #23180a;
+  background: linear-gradient(160deg, #ffd479, #f0a94f);
+}
+.eft-tbreak { font-size: 11px; color: var(--text-3); }
+.eft-tbreak b { color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* 武器 */
+.eft-weapon { display: flex; flex-direction: column; gap: 10px; }
+.eft-wmain { display: flex; align-items: center; gap: 12px; }
+.eft-wico {
+  flex: 0 0 auto; width: 56px; height: 56px; border-radius: 11px; overflow: hidden;
+  display: grid; place-items: center;
+  border: 1px solid var(--line); background: rgba(var(--tint), 0.04);
+}
+.eft-wico img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.eft-wico.r6 { border-color: rgba(255, 207, 107, .34); }
+.eft-wico.r5 { border-color: rgba(233, 208, 122, .26); }
+.eft-winfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.eft-winfo b { font-size: 13px; font-weight: 650; color: var(--text); }
+.eft-wsub, .eft-wlv { font-size: 11px; color: var(--text-3); }
+.eft-wsub { color: var(--star); letter-spacing: 1px; }
+.eft-wskills { display: flex; gap: 8px; flex-wrap: wrap; }
+.eft-wsk {
+  padding: 4px 9px; border-radius: 7px; border: 1px solid var(--line);
+  font-size: 11px; color: var(--text-2);
+}
+.eft-wsk i { margin-left: 6px; font-style: normal; color: var(--mint); font-variant-numeric: tabular-nums; }
+.eft-gem { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 11px; color: var(--text-3); }
+.eft-gem b { color: var(--text-2); font-weight: 600; }
+.eft-gemico { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 7px; overflow: hidden; display: grid; place-items: center; }
+.eft-gemico img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.eft-gterm { padding: 2px 7px; border-radius: 6px; background: rgba(var(--tint), 0.05); }
+
+/* 装备四槽 + 战术物品 */
+.eft-equips { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; }
+.eft-equip {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 9px; border-radius: 10px;
+  border: 1px solid var(--line); background: rgba(var(--tint), 0.03);
+}
+.eft-equip.r5 { border-color: rgba(233, 208, 122, .22); }
+.eft-eico {
+  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 8px; overflow: hidden;
+  display: grid; place-items: center; background: rgba(var(--tint), 0.05);
+}
+.eft-eico img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.eft-einfo { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.eft-einfo b { font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eft-esub { font-size: 10.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 等级与三段强化竖排靠右：横着排会把名字挤成一个字 */
+.eft-eright { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.eft-elv { font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.eft-eenh { display: flex; gap: 3px; }
+.eft-eenh i {
+  width: 15px; height: 15px; border-radius: 4px;
+  display: grid; place-items: center;
+  font-size: 9.5px; font-style: normal; color: #0a1210;
+  background: rgba(var(--mint-rgb), 0.55);
+}
+.eft-tact {
+  display: flex; align-items: flex-start; gap: 9px;
+  margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line);
+}
+.eft-tico {
+  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 8px; overflow: hidden;
+  display: grid; place-items: center; background: rgba(var(--tint), 0.05);
+}
+.eft-tico img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.eft-tinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 11px; color: var(--text-3); }
+.eft-tinfo b { font-size: 12px; font-weight: 600; color: var(--text); }
+.eft-tsub { line-height: 1.5; }
+.eft-tsub.mute { opacity: .82; }
+
+#btn-eftr-refresh.busy svg { animation: spin 1s linear infinite; }
+
+@media (max-width: 1080px) {
+  #mod-eftrain { --eft-card: 96px; }
+  .eft-hero { grid-template-columns: 190px minmax(0, 1fr); }
+  .eft-hero-pic { max-height: 300px; }
+  .eft-cols { grid-template-columns: minmax(0, 1fr); }
+  .eft-skills { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* ============================================================ 账号头像设置 */
 .av-grid {
   display: grid;
