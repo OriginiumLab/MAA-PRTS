@@ -9062,6 +9062,10 @@ def main():
                 lambda: check_ds_handoff(tmp))
         r.check('B94 同名代号取最新活动 / 作业按推图排序 / 暂停真能停',
                 lambda: check_ds_latest_and_stop(tmp))
+        r.check('B95 终末地素材：id 映射 / 缓存落盘 / 前端分流',
+                lambda: check_ef_art(tmp))
+        r.check('B96 终末地练度：整账号一次拉 / 字段精简 / 竖图保比例',
+                lambda: check_ef_train(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9518,6 +9522,253 @@ def check_ds_latest_and_stop(tmp):
     # run_core 自己导航那段必须走 soft_stop（旧代码 eng.stop() 埋了「不换作业」的坑）
     src = inspect.getsource(maaplan.run_core)
     assert 'eng.soft_stop()' in src, '内部导航还在用 stop()，会把 stopped 置脏'
+
+
+def check_ef_art(tmp):
+    """B95 终末地素材：id → 图源映射 / 缓存落盘 / 前端分流（2026-12-09）
+
+    抽卡界面的图标一直只有首字块：后端只认方舟那套 ``/api/avatar/<charId>``
+    （PRTS 镜像），终末地的 ``chr_0004_pelica`` / ``wpn_lance_0017`` 它当然没有。
+
+    现在多了一条 :mod:`core.efart`：id 前缀直接拼 BeyondUID 资源镜像的地址
+    （``charicon/icon_<charId>.png``、``charremoteicon700/…``、``itemiconbig/
+    <weaponId>.png``），下回来压成 WebP 落 ``config/cache/ef/``。这条用例只钉
+    纯逻辑，不联网——真正的下载在界面自测里验过（22 个干员全命中，37 把武器
+    缺 1 把新六星 ``wpn_lance_0017``）。
+    """
+    import inspect
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import efart
+
+    # ---- ① id → 地址：三种类型的目录和文件名都不能错 ----
+    base = 'https://lulush.microgg.cn/BeyondUID/resource/'
+    assert efart.url_of('char', 'chr_0004_pelica') == \
+        base + 'charicon/icon_chr_0004_pelica.png', efart.url_of('char', 'chr_0004_pelica')
+    assert efart.url_of('splash', 'chr_0004_pelica') == \
+        base + 'charremoteicon700/icon_chr_0004_pelica.png'
+    assert efart.url_of('weapon', 'wpn_pistol_0002') == \
+        base + 'itemiconbig/wpn_pistol_0002.png'
+    assert efart.url_of('CHAR', 'chr_0004_pelica').endswith('charicon/icon_chr_0004_pelica.png')
+
+    # ---- ② 非法输入一律 KeyError（拼 URL 前必须卡死，防目录穿越）----
+    for kind, cid in (('xxx', 'chr_0004_pelica'), ('char', '../etc/passwd'),
+                      ('char', 'chr 0004'), ('char', ''), ('char', 'a' * 80)):
+        try:
+            efart.url_of(kind, cid)
+        except KeyError:
+            pass
+        else:
+            raise AssertionError('未拦住：%r / %r' % (kind, cid))
+
+    # ---- ③ 缓存落在数据根下，写到哪读哪 ----
+    d = efart.cache_dir()
+    assert d.startswith(str(tmp)), d                     # 别写到真实用户目录
+    raw = b'\x89PNG\r\n\x1a\n' + b'0' * 600           # 头对、够大
+    efart._save('char', 'chr_0004_pelica', raw, 'png')
+    p, ext = efart._path_of('char', 'chr_0004_pelica')
+    assert ext == 'png' and os.path.isfile(p), (p, ext)
+    assert efart.stats()['files'] >= 1
+    efart.clear()
+    assert efart._path_of('char', 'chr_0004_pelica') == ('', '')
+
+    # ---- ④ 压图：按比例缩，别把竖版头图裁成方的 ----
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGBA', (152, 212), (255, 0, 0, 255)).save(buf, 'PNG')
+    webp = efart._to_webp(buf.getvalue(), 96)
+    assert efart._kind_of(webp) == 'webp', '压出来的不是 WebP'
+    im = Image.open(io.BytesIO(webp))
+    assert im.size == (96, 134), im.size                  # 152:212 → 96:134
+
+    # ---- ⑤ 接口挂上了，前端也按前缀分流 ----
+    src = open(os.path.join(REPO, 'backend', 'main.py'), encoding='utf-8').read()
+    assert "path == '/api/ef/img'" in src, 'main.py 没挂 /api/ef/img'
+    js = open(os.path.join(REPO, 'frontend', 'app.js'), encoding='utf-8').read()
+    assert '/api/ef/img?k=' in js and '/^chr_\\d{2,4}_/' in js and '/^wpn_[a-z]+_\\d{2,4}$/' in js, \
+        'app.js 的 opAvSrc 分流不对'
+    assert 'class="six-wall cards"' in js, '六星墙没换成图卡'
+    css = open(os.path.join(REPO, 'frontend', 'style.css'), encoding='utf-8').read()
+    assert '.wall-card' in css and 'aspect-ratio' in css, 'style.css 缺图卡样式'
+
+
+def check_ef_train(tmp):
+    """B96 终末地干员练度：一次拉全账号 / 字段精简 / 缓存判定（2026-12-09）
+
+    方舟练度是读账号快照，终末地没有 MAA 侧识别——只能用用户自己的森空岛
+    token 打 ``/api/v1/game/endfield/card/detail``（813KB，一次就是整账号）。
+
+    这里只钉**纯逻辑**（不联网）：缓存落点、精简后的字段映射（技能等级要跟
+    ``userSkills`` 对齐、装备稀有度在 ``equip_rarity_5`` 的 key 尾巴上而不是
+    value 的「金色品质」里）、排序、以及「没缓存要让前端知道 needSync」。
+    """
+    import json as _json
+    from unittest import mock
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import eftrain, gasset, settings
+
+    # ---- ① 缓存路径：跟账号文件名走，落在 config/eftrain（config 根只扫 *.json，
+    #         子目录不会混进账号列表）----
+    p = eftrain.cache_path('灰 终末地.json')
+    assert os.path.dirname(p) == os.path.join(settings.CONFIG_DIR, 'eftrain'), p
+    assert os.path.basename(p) == '灰 终末地.json', p
+    assert p.startswith(str(tmp)), '练度缓存写到了真实用户目录：%s' % p
+
+    # ---- ② 精简：结构照接口实测（只留用得上的字段）----
+    def _sk(sid, name, typ, lv, mx):
+        return {'id': sid, 'name': name, 'type': {'key': 'k', 'value': typ},
+                'iconUrl': 'https://bbs.hycdn.cn/%s.png' % sid, 'desc': '',
+                'descParams': {}}
+
+    detail = {
+        'base': {'name': '灰', 'roleId': '1582058667', 'serverName': 'China',
+                 'level': 60, 'worldLevel': 7, 'charNum': 2, 'weaponNum': 65,
+                 'docNum': 499, 'saveTime': 1796704618},
+        'chars': [
+            # 故意把终结技排在最前：输出必须按 普攻/战技/连携/终结 归位
+            {'level': 90, 'evolvePhase': 4, 'potentialLevel': 5, 'ownTs': 1769091278,
+             'charData': {'name': '骏卫', 'rarity': {'key': 'rarity_6', 'value': '6'},
+                          'profession': {'key': 'profession_vanguard', 'value': '先锋'},
+                          'property': {'key': 'char_property_physical', 'value': '物理'},
+                          'weaponType': {'key': 'weapon_type_sword', 'value': '单手剑'},
+                          'avatarSqUrl': 'https://bbs.hycdn.cn/sq.png',
+                          'avatarRtUrl': 'https://bbs.hycdn.cn/rt.png',
+                          'skills': [_sk('s4', '盾卫旗队，上前', '终结技', 0, 0),
+                                     _sk('s3', '盈月邀击', '连携技', 0, 0),
+                                     _sk('s1', '全面攻势', '普通攻击', 0, 0),
+                                     _sk('s2', '粉碎阵线', '战技', 0, 0)]},
+             'userSkills': {'s4': {'skillId': 's4', 'level': 7, 'maxLevel': 12},
+                            's3': {'skillId': 's3', 'level': 8, 'maxLevel': 12},
+                            's1': {'skillId': 's1', 'level': 12, 'maxLevel': 12},
+                            's2': {'skillId': 's2', 'level': 11, 'maxLevel': 12}},
+             'talent': {'latestBreakNode': 'charBreak70',
+                        'attrNodes': ['chr_0029_pograni_1', 'chr_0029_pograni_3'],
+                        'latestPassiveSkillNodes': ['chr_0029_pograni_passive_skill_0_2'],
+                        'latestFactorySkillNodes': [],
+                        'latestSpaceshipSkillNodes': ['spaceship_skill_chr_0029_pograni_2_2']},
+             'weapon': {'level': 90, 'refineLevel': 4, 'breakthroughLevel': 4,
+                        'weaponData': {'id': 'w1', 'name': '热熔切割器',
+                                       'iconUrl': 'https://bbs.hycdn.cn/w.png',
+                                       'rarity': {'key': 'rarity_6', 'value': '6'},
+                                       'type': {'key': 't', 'value': '单手剑'}},
+                        'skills': [{'name': '意志提升·大', 'level': 9, 'currentMaxLevel': 9}],
+                        'gem': {'icon': '', 'gemData': {'name': '无瑕基质·流转'},
+                                'terms': [{'id': 'a', 'cost': 6, 'name': '意志提升'}]}},
+             'bodyEquip': {'enhance': {'1': 3, '2': 3, '3': 3},
+                           'equipData': {'name': '拓荒减重护甲',
+                                         'iconUrl': 'https://bbs.hycdn.cn/e.png',
+                                         # 装备的 rarity value 是中文，数字在 key 尾巴上
+                                         'rarity': {'key': 'equip_rarity_5', 'value': '金色品质'},
+                                         'level': {'key': 'equip_level_70', 'value': '70'},
+                                         'type': {'key': 'et', 'value': '护甲'},
+                                         'suit': {'name': '拓荒'}}},
+             'armEquip': {}, 'firstAccessory': {}, 'secondAccessory': {},
+             'tacticalItem': {'tacticalItemData': {
+                 'name': '优质芽针针剂',
+                 'iconUrl': 'https://bbs.hycdn.cn/t.png',
+                 'rarity': {'key': 'equip_rarity_4', 'value': '紫色品质'},
+                 'activeEffect': '使用后，每秒回复<@ba.vup>{triggerheal:0}</>点生命值。',
+                 'activeEffectParams': {'triggerheal': '391'}}}},
+            # 等级低的要排后面（同为 90 时保持接口原顺序）
+            {'level': 60, 'evolvePhase': 2, 'potentialLevel': 0,
+             'charData': {'name': '管理员', 'rarity': {'key': 'rarity_5', 'value': '5'},
+                          'profession': {'key': 'p', 'value': '术师'},
+                          'property': {'key': 'pp', 'value': '寒冷'},
+                          'weaponType': {'key': 'w', 'value': '手铳'},
+                          'skills': []}},
+        ],
+    }
+    acc = {'nickName': '灰', 'game': 'endfield', 'roleId': '1582058667',
+           'serverId': '1', 'serverName': 'China'}
+    row = eftrain._pick('灰 终末地.json', acc, detail)
+    assert row['version'] == eftrain.CACHE_VERSION
+    assert row['game'] == 'endfield' and row['base']['nickName'] == '灰'
+    assert [c['name'] for c in row['chars']] == ['骏卫', '管理员'], '等级降序没生效'
+
+    c = row['chars'][0]
+    assert c['rarity'] == 6 and c['profession'] == '先锋' and c['property'] == '物理'
+    assert c['level'] == 90 and c['evolve'] == 4 and c['potential'] == 5
+    assert c['avatarRt'].endswith('/rt.png'), '立绘地址没带上（详情页靠它）'
+
+    # 技能：顺序归位 + 等级从 userSkills 取 + 类型齐全
+    assert [s['type'] for s in c['skills']] == ['普通攻击', '战技', '连携技', '终结技'], \
+        [s['type'] for s in c['skills']]
+    assert [(s['name'], s['level'], s['max']) for s in c['skills']] == \
+        [('全面攻势', 12, 12), ('粉碎阵线', 11, 12), ('盈月邀击', 8, 12), ('盾卫旗队，上前', 7, 12)]
+
+    # 天赋：只留有点的组（factory 是空数组，必须消失）
+    labels = [g['label'] for g in c['talent']['groups']]
+    assert labels == ['属性节点', '被动技能', '舰船技能'], labels
+    assert c['talent']['break'] == 'charBreak70'
+
+    # 武器 / 装备 / 战术物品
+    assert c['weapon']['name'] == '热熔切割器' and c['weapon']['rarity'] == 6
+    assert c['weapon']['refine'] == 4 and c['weapon']['skills'][0]['max'] == 9
+    assert c['weapon']['gem']['name'] == '无瑕基质·流转'
+    assert len(c['equips']) == 1, '空装备槽不该占位'          # arm/first/second 都是 {}
+    e0 = c['equips'][0]
+    assert e0['slot'] == '上身' and e0['name'] == '拓荒减重护甲'
+    assert e0['rarity'] == 5, 'equip_rarity_5 没解析成 5 星'
+    assert e0['level'] == '70' and e0['enhance'] == [3, 3, 3]
+    assert c['tactical']['rarity'] == 4, '战术物品稀有度也走 key 尾巴'
+    assert c['tactical']['active'] == '使用后，每秒回复391点生命值。', c['tactical']['active']
+
+    # ---- ③ 视图：没缓存要 needSync，落盘后读回来，版本不对当没有 ----
+    from core import atomicio
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    v0 = eftrain.view('灰 终末地.json')
+    assert v0['needSync'] is True and v0['chars'] == [], v0
+    atomicio.dump_json(p, row)
+    v1 = eftrain.view('灰 终末地.json')
+    assert v1.get('needSync') is None, '有缓存还让前端同步'
+    assert len(v1['chars']) == 2 and v1['game'] == 'endfield'
+    bad = dict(row, version=eftrain.CACHE_VERSION + 1)
+    atomicio.dump_json(p, bad)
+    assert eftrain.view('灰 终末地.json')['needSync'] is True, '旧版本缓存没被丢掉'
+
+    # ---- ④ fetch 的守卫：非终末地账号 / 没 token 直接说清楚，不去打网络 ----
+    with mock.patch.object(eftrain.accounts, 'get_account',
+                           lambda f: {'account': {'game': 'arknights', 'uid': '1'}}), \
+            mock.patch.object(eftrain.accounts, 'token_for', lambda f: 'x'):
+        try:
+            eftrain.fetch('a.json')
+        except ValueError as e:
+            assert '终末地' in str(e), e
+        else:
+            raise AssertionError('方舟账号居然去拉终末地练度')
+    with mock.patch.object(eftrain.accounts, 'get_account',
+                           lambda f: {'account': {'game': 'endfield', 'roleId': '99'}}), \
+            mock.patch.object(eftrain.accounts, 'token_for', lambda f: ''):
+        try:
+            eftrain.fetch('b.json')
+        except ValueError as e:
+            assert 'token' in str(e), e
+        else:
+            raise AssertionError('没 token 也放行了')
+
+    # ---- ⑤ 图标代理：boxed=False 保比例（竖立绘不能被塞进方框）----
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGBA', (396, 554), (0, 128, 255, 255)).save(buf, 'PNG')
+    tall = gasset._to_webp(buf.getvalue(), 256, False)
+    assert Image.open(io.BytesIO(tall)).size == (256, 358), '竖图没按宽度等比缩'
+    boxed = gasset._to_webp(buf.getvalue(), 256, True)
+    assert Image.open(io.BytesIO(boxed)).size == (256, 256), '方图标应当塞进正方形'
+    assert 256 in gasset.SIZES and 512 in gasset.SIZES, '练度要用的尺寸档没放开'
+    assert gasset._key('u', 96, True) != gasset._key('u', 96, False), \
+        'boxed 没进缓存键：两种压法会互相顶掉'
+
+    # ---- ⑥ 接线：接口挂在 api 表上、前端有独立模块 ----
+    api_src = open(os.path.join(REPO, 'backend', 'core', 'api.py'), encoding='utf-8').read()
+    assert "'/api/eftrain': api_eftrain" in api_src and \
+        "'/api/eftrain/refresh': api_eftrain_refresh" in api_src, 'api.py 没挂终末地练度'
+    html = open(os.path.join(REPO, 'frontend', 'index.html'), encoding='utf-8').read()
+    assert 'data-mod="eftrain"' in html and 'id="mod-eftrain"' in html, 'index.html 缺 tab/section'
+    js = open(os.path.join(REPO, 'frontend', 'app.js'), encoding='utf-8').read()
+    assert 'function renderEftrain' in js and 'eft-card' in js and 'efRefresh' in js
+    assert "'eftrain'" in js and 'MODS_LINKABLE' in js, '模块没进 ?mod= 直链表'
+    assert '&box=0' in js, '前端没告诉代理立绘要保比例'
+    css = open(os.path.join(REPO, 'frontend', 'style.css'), encoding='utf-8').read()
+    assert '.eft-card' in css and '.eft-detail' in css and '.eft-grid[hidden]' in css
 
 
 def check_plan_env_gate(tmp):

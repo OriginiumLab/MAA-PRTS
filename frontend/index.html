@@ -122,6 +122,13 @@
         </svg>
         干员练度
       </button>
+      <button class="modtab" data-mod="eftrain" role="tab" hidden title="终末地干员练度：等级/精英化/潜能/技能/天赋节点/武器/装备（用自己的森空岛 token 拉一次）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.2" y="4" width="7.6" height="10" rx="1.6"/><rect x="13.2" y="4" width="7.6" height="10" rx="1.6"/>
+          <path d="M3.2 18h7.6M13.2 18h7.6"/>
+        </svg>
+        干员练度
+      </button>
     </nav>
 
     <section class="module" id="mod-copilot">
@@ -430,6 +437,41 @@
         <div class="tr-list" id="tr-list"></div>
       </div>
       <div class="tr-foot" id="tr-foot"></div>
+    </section>
+
+    <!-- 终末地干员练度：没有 MAA 侧识别，数据只能用自己的森空岛 token
+         去 card/detail 拉一次（一次请求就是整账号），落本地缓存后纯读 -->
+    <section class="module" id="mod-eftrain" hidden>
+      <div class="sign-head">
+        <div class="sign-title">干员练度<span id="eftr-sub">—</span></div>
+        <div class="sign-tools">
+          <span class="sign-tip" id="eftr-tip"></span>
+          <button class="ghost-btn mint" id="btn-eftr-refresh" title="用这个账号的森空岛 token 拉一次练度（整账号一次请求，2~10 秒）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+              <path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/>
+            </svg>
+            刷新练度
+          </button>
+        </div>
+      </div>
+
+      <div class="tr-bar" id="eftr-bar">
+        <div class="tr-chips" id="eftr-prof" role="group" aria-label="职业筛选"></div>
+        <div class="tr-chips" id="eftr-rar" role="group" aria-label="稀有度筛选"></div>
+        <label class="tr-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+            <circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>
+          </svg>
+          <input type="text" id="eftr-search" placeholder="搜干员名字" spellcheck="false" autocomplete="off">
+        </label>
+        <span class="tr-count" id="eftr-count"></span>
+      </div>
+
+      <div class="eft-body" id="eftr-body">
+        <div class="eft-grid" id="eftr-grid"></div>
+        <div class="eft-detail" id="eftr-detail" hidden></div>
+      </div>
+      <div class="tr-foot" id="eftr-foot"></div>
     </section>
   </main>
 
