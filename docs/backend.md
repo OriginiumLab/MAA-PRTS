@@ -413,6 +413,31 @@ MAA 运行时会周期性回写配置文件，所以必须先关进程再改，�
 武器池同一口径），同一分钟再按抽数多的在前，没有时间的池子垫底
 （`lastMs` 只用于排序，返回给前端前已 pop 掉）。
 
+### 干员头像 / 武器图（`efart.py`，2026-12-09）
+
+抽卡界面以前一屏全是「甜」「J」「玉」这种首字块：`/api/avatar/<charId>` 只认
+方舟那套（PRTS 镜像的 `char_avatar/`），终末地的 `chr_0004_pelica` /
+`wpn_lance_0017` 它当然没有。现在多了一条按需下载的素材链：
+
+| kind | 目录 | 文件名 | 原图 | 用在哪 |
+| --- | --- | --- | --- | --- |
+| `char` | `charicon/` | `icon_<charId>.png` | 152×212 | 按卡池 / 记录表 / 六星墙的 30px 小图 |
+| `splash` | `charremoteicon700/` | `icon_<charId>.png` | 700×652 | 六星图卡（`gview=rarity` 那一墙） |
+| `weapon` | `itemiconbig/` | `<weaponId>.png` | 254×254 | 武器池的方形图标 |
+
+- 源是 `https://lulush.microgg.cn/BeyondUID/resource/`（社区从客户端解出来的
+  资源镜像，**开放目录索引、国内可直连、不要 token**）。id 和抽卡记录里的
+  `charId` / `weaponId` 同一套，所以没有映射表要维护。
+- 和 `avatarcache` 同一套策略：下回来按比例压 WebP（`char` 96 宽、`splash`
+  256、`weapon` 96）落 `config/cache/ef/<kind>_<id>.webp`，一屏十几张图总共
+  也就十几 KB；`_neg` 记 5 分钟负缓存，别让列表页每次刷新重打一遍。
+- 2026-12-09 实测覆盖率：本地 22 个干员 **22/22**，37 把武器 **36/37**
+  （缺 `wpn_lance_0017`「甜美交易」这个新六星，镜像目录还是 10-15 的快照）。
+  取不到就 404、前端 `img onerror` 露出首字块，跟没图时一个观感。
+- 接口 `GET /api/ef/img?k=char|splash|weapon&id=<id>`，`k` 只认这三个，
+  id 走 `^[A-Za-z0-9_]{3,64}$`——拼进 URL 前必须卡死，否则就是个目录穿越。
+- 别把图打进安装包：终末地还在稳定出新干员/新武器，包里的图只会越用越旧。
+
 ## 森空岛签到（`signin.py`）
 
 和抽卡一样走 `core/skland.py` 的鉴权链（token → grant → cred → 签名），

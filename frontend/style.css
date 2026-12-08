@@ -790,6 +790,25 @@ input:focus, select:focus, button:focus-visible { outline: none; }
 .wall-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wall-item .op-av { width: 26px; height: 26px; border-radius: 6px; font-size: 11px; }
 
+/* 六星墙图卡（2026-12-09）：一行胶囊认人太慢，改成方格图卡——上面是终末地
+   高清头像（/api/ef/img?k=splash），底垫一层淡金渐变，白色头发的角色在浅色
+   主题下也不至于糊成一片；图挂了底下的大号首字顶上来，跟头像块一个思路。
+   武器池也走这套：wpn_ 取的是方形武器图标，没有 big 版本。 */
+.six-wall.cards { display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(94px, 1fr)); }
+.wall-card { position: relative; overflow: hidden; border-radius: 11px;
+  border: 1px solid var(--line); background: rgba(var(--tint), 0.03); }
+.wall-card .wall-pic { position: relative; display: block; aspect-ratio: 1 / 1;
+  background: linear-gradient(160deg, rgba(255, 207, 107, 0.30), rgba(var(--tint), 0.04)); }
+.wall-card .wall-pic img { position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; display: block; }
+.wall-card .wall-pic i { position: absolute; inset: 0; display: grid; place-items: center;
+  font-style: normal; font-size: 22px; font-weight: 700; color: var(--text-3); }
+.wall-card > b { display: block; padding: 5px 6px 6px; font-size: 11.5px; font-weight: 600;
+  color: var(--text-2); text-align: center;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wall-card .six-new { position: absolute; top: 5px; right: 5px; }
+
 /* ---- 抽卡记录分页 ---- */
 .rec-table .c-av { width: 40px; padding-right: 0; }
 .rec-table tr.is-new td { background: rgba(94, 234, 212, 0.035); }

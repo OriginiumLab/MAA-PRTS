@@ -249,6 +249,15 @@ async function boot() {
     // ?mod=gacha 直接打开抽卡统计（做快捷方式用，和 ?q=TL-10 一样）
     // 其余情况模块显隐由 selectAccount → applyModuleAvailability 决定，别重复渲染
     const mod0 = new URLSearchParams(location.search).get('mod');
+    // ?mod=gacha&gview=rarity&gtab=weapon 直接落在指定视图（截图自测用，
+    // 和 ?mod=garrison&garview=stat 一个路子）。必须赶在 setModule 之前设，
+    // 否则 selectAccount 已经把 gachaTab 拨回 'char' 了。
+    if (mod0 === 'gacha') {
+      const _gq = new URLSearchParams(location.search);
+      const gv = _gq.get('gview'), gt = _gq.get('gtab');
+      if (GACHA_VIEWS.some(v => v[0] === gv)) S.gachaView = gv;
+      if (gt === 'weapon' || gt === 'char') S.gachaTab = gt;
+    }
     if (MODS_LINKABLE.includes(mod0)) setModule(mod0);
     // ?mod=garrison&garview=stat 直接落在战绩查询上（快捷方式 / 截图自测用）
     if (mod0 === 'garrison' && new URLSearchParams(location.search).get('garview') === 'stat') {
@@ -6402,12 +6411,35 @@ function paintGacha(d) {
   paintGachaBody();
 }
 
-/* 干员头像：后端按需下载（/api/avatar/<charId>），拿不到就让 img 自己消失，
-   ::before 里的首字母露出来——不在前端判断加载状态，也不阻塞首屏。 */
+/* 干员 / 武器小图标的地址：id 前缀决定去哪儿取图。
+
+   chr_ / wpn_ 是终末地的干员 / 武器 id（抽卡记录里就是这个），走
+   /api/ef/img（后端按需下载 BeyondUID 素材，压成 WebP 落本地缓存）；
+   其余情况当方舟 charId，仍旧走 /api/avatar（PRTS 镜像）。
+
+   `big` 只对终末地干员有意义：取 700px 的高清头像做六星卡，小图标还是用
+   152×212 那张（6KB vs 35KB，一屏十几张，别为 30px 花 5 倍流量）。 */
+function opAvSrc(id, big) {
+  const sid = String(id || '');
+  if (!sid) return '';
+  // 前缀写得比「chr_ / wpn_」严一点：方舟的 charId 是 char_002_amiya，
+  // 终末地是 chr_0004_pelica / wpn_lance_0017，两边不会撞。
+  if (/^chr_\d{2,4}_/.test(sid)) {
+    return '/api/ef/img?k=' + (big ? 'splash' : 'char') + '&id=' + encodeURIComponent(sid);
+  }
+  if (/^wpn_[a-z]+_\d{2,4}$/.test(sid)) {
+    return '/api/ef/img?k=weapon&id=' + encodeURIComponent(sid);
+  }
+  return '/api/avatar/' + encodeURIComponent(sid);
+}
+
+/* 干员头像：后端按需下载，拿不到就让 img 自己消失，::before 里的首字母
+   露出来——不在前端判断加载状态，也不阻塞首屏。 */
 function opAv(id, name, rar, cls) {
   const ch = String(name || '?').replace(/[#＃].*$/, '').slice(0, 1) || '?';
-  const img = id
-    ? `<img src="/api/avatar/${encodeURIComponent(id)}" alt="" loading="lazy" onerror="this.remove()">`
+  const src = opAvSrc(id, false);
+  const img = src
+    ? `<img src="${src}" alt="" loading="lazy" onerror="this.remove()">`
     : '';
   return `<span class="op-av r${Number(rar) || 0}${cls ? ' ' + cls : ''}" data-ch="${esc(ch)}">${img}</span>`;
 }
@@ -6508,12 +6540,19 @@ function gachaRaritySec(cur, ef) {
       <span>${h.label}</span>
     </div>`).join('');
 
-  const wall = six.slice(0, 30).map(x => `
-    <div class="wall-item" title="${esc(x.charName)} · 第 ${x.pity} 抽">
-      ${opAv(x.charId, x.charName, 6)}
-      <span>${esc(x.charName)}</span>
+  // 六星墙：图卡比胶囊好认——直接上终末地高清头像（拿不到就露首字），
+  // 名字压在下面一行，new 角标贴右上角（2026-12-09 用户要「先完善抽卡界面
+  // 的显示」，小头像 + 立绘都在这儿用上了）。
+  const wall = six.slice(0, 30).map(x => {
+    const src = opAvSrc(x.charId, true);
+    const ch = String(x.charName || '?').replace(/[#＃].*$/, '').slice(0, 1) || '?';
+    return `<div class="wall-card" title="${esc(x.charName)} · 第 ${x.pity} 抽">
+      <span class="wall-pic"><i>${esc(ch)}</i>${src
+        ? `<img src="${src}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>
+      <b>${esc(x.charName)}</b>
       ${x.isNew ? '<i class="six-new">new</i>' : ''}
-    </div>`).join('');
+    </div>`;
+  }).join('');
 
   return `<div class="gacha-sec">
     <div class="gacha-sec-head"><b>星级分布</b><span>${esc(cur.firstAt)} — ${esc(cur.lastAt)}</span></div>
@@ -6530,7 +6569,7 @@ function gachaRaritySec(cur, ef) {
     </div>
     <div class="wall-wrap">
       <h4>六星干员<small>${six.length > 30 ? `最近 30 个（共 ${six.length} 个）` : `共 ${six.length} 个`}</small></h4>
-      <div class="six-wall">${wall || '<div class="panel-none">还没出过六星</div>'}</div>
+      <div class="six-wall cards">${wall || '<div class="panel-none">还没出过六星</div>'}</div>
     </div>
   </div>`;
 }

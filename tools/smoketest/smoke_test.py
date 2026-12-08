@@ -9062,6 +9062,8 @@ def main():
                 lambda: check_ds_handoff(tmp))
         r.check('B94 同名代号取最新活动 / 作业按推图排序 / 暂停真能停',
                 lambda: check_ds_latest_and_stop(tmp))
+        r.check('B95 终末地素材：id 映射 / 缓存落盘 / 前端分流',
+                lambda: check_ef_art(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9518,6 +9520,73 @@ def check_ds_latest_and_stop(tmp):
     # run_core 自己导航那段必须走 soft_stop（旧代码 eng.stop() 埋了「不换作业」的坑）
     src = inspect.getsource(maaplan.run_core)
     assert 'eng.soft_stop()' in src, '内部导航还在用 stop()，会把 stopped 置脏'
+
+
+def check_ef_art(tmp):
+    """B95 终末地素材：id → 图源映射 / 缓存落盘 / 前端分流（2026-12-09）
+
+    抽卡界面的图标一直只有首字块：后端只认方舟那套 ``/api/avatar/<charId>``
+    （PRTS 镜像），终末地的 ``chr_0004_pelica`` / ``wpn_lance_0017`` 它当然没有。
+
+    现在多了一条 :mod:`core.efart`：id 前缀直接拼 BeyondUID 资源镜像的地址
+    （``charicon/icon_<charId>.png``、``charremoteicon700/…``、``itemiconbig/
+    <weaponId>.png``），下回来压成 WebP 落 ``config/cache/ef/``。这条用例只钉
+    纯逻辑，不联网——真正的下载在界面自测里验过（22 个干员全命中，37 把武器
+    缺 1 把新六星 ``wpn_lance_0017``）。
+    """
+    import inspect
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import efart
+
+    # ---- ① id → 地址：三种类型的目录和文件名都不能错 ----
+    base = 'https://lulush.microgg.cn/BeyondUID/resource/'
+    assert efart.url_of('char', 'chr_0004_pelica') == \
+        base + 'charicon/icon_chr_0004_pelica.png', efart.url_of('char', 'chr_0004_pelica')
+    assert efart.url_of('splash', 'chr_0004_pelica') == \
+        base + 'charremoteicon700/icon_chr_0004_pelica.png'
+    assert efart.url_of('weapon', 'wpn_pistol_0002') == \
+        base + 'itemiconbig/wpn_pistol_0002.png'
+    assert efart.url_of('CHAR', 'chr_0004_pelica').endswith('charicon/icon_chr_0004_pelica.png')
+
+    # ---- ② 非法输入一律 KeyError（拼 URL 前必须卡死，防目录穿越）----
+    for kind, cid in (('xxx', 'chr_0004_pelica'), ('char', '../etc/passwd'),
+                      ('char', 'chr 0004'), ('char', ''), ('char', 'a' * 80)):
+        try:
+            efart.url_of(kind, cid)
+        except KeyError:
+            pass
+        else:
+            raise AssertionError('未拦住：%r / %r' % (kind, cid))
+
+    # ---- ③ 缓存落在数据根下，写到哪读哪 ----
+    d = efart.cache_dir()
+    assert d.startswith(str(tmp)), d                     # 别写到真实用户目录
+    raw = b'\x89PNG\r\n\x1a\n' + b'0' * 600           # 头对、够大
+    efart._save('char', 'chr_0004_pelica', raw, 'png')
+    p, ext = efart._path_of('char', 'chr_0004_pelica')
+    assert ext == 'png' and os.path.isfile(p), (p, ext)
+    assert efart.stats()['files'] >= 1
+    efart.clear()
+    assert efart._path_of('char', 'chr_0004_pelica') == ('', '')
+
+    # ---- ④ 压图：按比例缩，别把竖版头图裁成方的 ----
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGBA', (152, 212), (255, 0, 0, 255)).save(buf, 'PNG')
+    webp = efart._to_webp(buf.getvalue(), 96)
+    assert efart._kind_of(webp) == 'webp', '压出来的不是 WebP'
+    im = Image.open(io.BytesIO(webp))
+    assert im.size == (96, 134), im.size                  # 152:212 → 96:134
+
+    # ---- ⑤ 接口挂上了，前端也按前缀分流 ----
+    src = open(os.path.join(REPO, 'backend', 'main.py'), encoding='utf-8').read()
+    assert "path == '/api/ef/img'" in src, 'main.py 没挂 /api/ef/img'
+    js = open(os.path.join(REPO, 'frontend', 'app.js'), encoding='utf-8').read()
+    assert '/api/ef/img?k=' in js and '/^chr_\\d{2,4}_/' in js and '/^wpn_[a-z]+_\\d{2,4}$/' in js, \
+        'app.js 的 opAvSrc 分流不对'
+    assert 'class="six-wall cards"' in js, '六星墙没换成图卡'
+    css = open(os.path.join(REPO, 'frontend', 'style.css'), encoding='utf-8').read()
+    assert '.wall-card' in css and 'aspect-ratio' in css, 'style.css 缺图卡样式'
 
 
 def check_plan_env_gate(tmp):

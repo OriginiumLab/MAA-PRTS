@@ -1118,3 +1118,24 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 - 顺带修掉 `run_core` 内部导航用 `eng.stop()` 把 `stopped` 永久置脏的坑：
   断言 `soft_stop()` 不置位、`stop(external=True)` 才置位，且 `run_core` 源码里
   必须出现 `eng.soft_stop()`。
+
+### B95 终末地素材：id 映射 / 缓存落盘 / 前端分流（2026-12-09）
+
+终末地抽卡界面以前只有「甜」「J」「玉」这种首字块。这条用例钉住新加的
+`core/efart.py`：
+
+- **地址规则**：`char` → `charicon/icon_<charId>.png`、`splash` →
+  `charremoteicon700/icon_<charId>.png`、`weapon` → `itemiconbig/<weaponId>.png`；
+  `kind` 大小写不敏感，只认这三种。
+- **非法输入全拦**：未知 `kind`、`../etc/passwd`、带空格、空串、超长 id 一律
+  `KeyError`——这个 id 是直接拼进 URL 的，卡不死就是目录穿越。
+- **缓存落在数据根下**：`efart.cache_dir()` 必须在 `MAA_PRTS_DATA_ROOT` 里面，
+  `_save` / `_path_of` 往返对得上，`clear()` 之后回到空。
+- **压图按比例**：152×212 的头像压到 96 宽是 **96×134**，不能裁成正方形（会切掉
+  下巴），输出必须是 WebP。
+- **前端分流**：`app.js` 里 `/api/ef/img?k=`、`^chr_\d{2,4}_`、`^wpn_[a-z]+_\d{2,4}$`
+  三条都在，六星墙用 `class="six-wall cards"`，`style.css` 有 `.wall-card` 与
+  `aspect-ratio`。方舟的 `char_002_amiya` 走 `/api/avatar/`，不受影响。
+
+**不联网**：真正的下载在界面自测里验（22 个干员全命中、37 把武器缺 1 把新六星
+`wpn_lance_0017`），冒烟只跑纯逻辑，断网也能绿。
