@@ -80,6 +80,22 @@ def norm_version(game_version, fallback=''):
     return fallback
 
 
+def _rarity(v):
+    """星级 → 0 基整数
+
+    两种上游写法都要认（2026-12-09 接 Kengxxiao/ArknightsGameData 当备用源时
+    才发现）：yuanyan3060 的加工仓直接把星级写成 0 基数字（6 星 = ``5``），
+    Kengxxiao 是原始游戏格式 ``"TIER_6"``（1 基，得减一）。
+    """
+    if isinstance(v, str):
+        m = re.search(r'(\d+)\s*$', v)
+        return max(0, int(m.group(1)) - 1) if m else 0
+    try:
+        return int(v or 0)
+    except Exception:
+        return 0
+
+
 def content_fingerprint(chars, skills, equips, stages, zones, activities):
     """内容指纹：只由数据决定
 
@@ -111,7 +127,7 @@ def build(excel_dir, subprof_path=None, base_path=None, game_version='',
             continue
         chars[cid] = {
             'name': v.get('name') or cid,
-            'rarity': int(v.get('rarity') or 0),          # 0 基，6 星 = 5
+            'rarity': _rarity(v.get('rarity')),           # 0 基，6 星 = 5
             'profession': v.get('profession') or '',
             'subProfessionId': v.get('subProfessionId') or '',
             'isNotObtainable': bool(v.get('isNotObtainable')),

@@ -530,6 +530,7 @@ TR_AFTER = {
     'act53side_tr01': 'act53side_01',
     'act54side_tr01': 'act54side_st01',
     'act55side_tr01': 'act55side_st01',
+    'act56side_tr01': 'act56side_st01',
     # ── 主线（0-14 章 + 15-17 章主线 ss）──
     'tr_01': 'main_00-01',
     'tr_02': 'main_00-02',

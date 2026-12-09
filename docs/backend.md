@@ -203,6 +203,41 @@ pywebview 窗口与浏览器直开都是同源，不受影响。
 
 两个流程共用 `concurrency: pack-data-write`：同时跑必然互相覆盖，后推的赢。
 
+#### 上游滞后：人工补包（2026-12-09）
+
+EX 关 16:00 开，客户端一直「已是最新」——不是客户端坏了，是**上游没跟上**：
+`yuanyan3060/ArknightsGameResource` 的 `stage_table.json` 停在 12-02，
+`pack.yml` 就算准点触发也只会生成同样的包（12-06 那两次提交只动了别的表，
+`content_fingerprint` 没变，所以流水线自己报「内容一致，本次不推送」）。
+
+判据（先确认是上游问题，别急着改客户端）：
+
+```bash
+gh api "repos/yuanyan3060/ArknightsGameResource/commits?path=gamedata/excel/stage_table.json&per_page=3" \
+  -q '.[] | .sha[0:8] + " " + .commit.author.date'
+gh api "repos/Kengxxiao/ArknightsGameData/commits?path=zh_CN/gamedata/excel/stage_table.json&per_page=3" \
+  -q '.[] | .sha[0:8] + " " + .commit.author.date'
+```
+
+`Kengxxiao/ArknightsGameData` 是原始游戏格式，更新快得多（16:01 就有 EX 了），
+但**路径带 `zh_CN/` 前缀、没有 `version` 文件、星级是 `"TIER_6"` 写法**，
+所以只能当补包源，不能直接换 `UPSTREAM`。补包流程：
+
+1. 下载 8 张表到 `<tmp>/gamedata/excel/`（源 `zh_CN/gamedata/excel/<name>.json`），
+   `version` 仍从 `yuanyan3060` 的根目录拿（客户端版本号，EX 热更不变它）；
+2. `sync_pack.py --from-dir <tmp> --sha <Kengxxiao 的 sha> --commit-time <提交时间> --force`
+   —— 生成、条数校验、写 manifest 都走原逻辑，`make_pack._rarity` 已兼容两种星级写法；
+3. 把 `arknights.json` 的 `version` 改成**生成日期**（`2026.12.09`），`gameVersion`
+   保持真实客户端版本——否则客户端 toast 会说「已更新到 2026.11.27」，用户以为没更新；
+4. `pack-data` 上**用 worktree**：`git fetch origin pack-data` → `git worktree add`
+   → 覆盖三个 json → `git config core.autocrlf false`（`_verify` 比的是文件字节的
+   sha256，git 一转换就校验失败）→ commit → push（普通 push 即可，下次 CI 的强推
+   会把历史压回一条）。
+
+补完 `pack-data` 后，客户端下次启动就会静默换包；**已装版还能顺手覆盖
+`<exe 目录>/resources/arknights.json`**，省掉一次下载。CI 那边的「条数只增不减」
+会自动拦住回退：上游追上来之前，`pack.yml` 每次都会报「这些字段比现有包少」并跳过。
+
 ### 程序本体自动更新（`appupdate.py`）
 
 和资源包是两条完全独立的链路：资源包 0.6 MB、静默换掉；程序 13 MB、
@@ -306,9 +341,17 @@ TR-11 → 2-1 → S2-1 → 2-2 → S2-2 → S2-3 → S2-4 → 2-3 → TR-12 → 
 ```
 
 - `TL-TR-1` 排在 `TL-1` **前面**（解锁条件是 `act55side_st01`）
+- `DS-TR-1` 排在 `DS-ST-1` **后面**（解锁条件是 `act56side_st01`；2026-12-09 补表）
 - `0-1` 的下一关是 `TR-1`，`TR-1` 的下一关是 `0-2`
 - `2-1` 的下一关是 `S2-1`，`S2-1` 的下一关是 `2-2`，`S2-4` 打完才轮到 `2-3`
 - 表里没有的 TR（IG 联机教学、塔 `lt_tr_01`）按「位置未知」排到所在章最前面
+
+**每开一个新活动，`TR_AFTER` 要补一条（2026-12-09 踩到）**：DS 的 EX 关进包
+之前，`scatter.sort_rows` 因为「有人查不到 flow_key」整体退回固定顺序
+（ST → TR → 普通 → EX），TR 位置错了也看不出来；EX 关一进 flow，`complete`
+成立、改按 `flow_key` 排，`act56side_tr01` 没登记就被当「位置未知」塞到
+`DS-ST-1` 前面，推图顺序反过来（冒烟 B92 当场崩）。判据就是 `stage_table`
+里该 TR 的 `unlockCondition.stageId`。
 
 **同名代号只能认「最新活动」那条（2026-12-02 晚修）**：`stageplan.stage_index()`
 以前用 `setdefault` 建 `{代号: 资源行}`，同名代号留下的是**资源包里的第一条**。
@@ -1164,7 +1207,8 @@ skill_claim({'account': ..., 'stage': 'OS', 'wakeup': False})
 分区，而是并排三个入口——**星光集市（商店）/ 白日梦集（任务奖励）/ 美梦时间
 （关卡）**。所以 `zones.base` 指美梦时间、`tools.shop` 指星光集市、
 `tools.reward` 指白日梦集；美梦时间点进去是一张散点地图（节点写 OPERATION，
-现在只开了 `DS-ST-1`），不是关卡列表。
+现在只开了 `DS-ST-1`），不是关卡列表。**2026-12-09 16:00 EX 关开放后右下角
+又多一个「嬉闹惊梦」**（`zones.ex`），前三个入口位置没动。
 
 **用户给的截图顺序不能照抄**：那天用户把「普通关卡」「活动商店」两处标反了
 （星光集市框成了「普通关卡」、美梦时间框成了「活动商店」），实机逐个点开才对
@@ -1222,10 +1266,13 @@ Daydream Collection，里面是「通关 DS-x 领奖」；美梦时间点进去�
     'name': '星星不愿入睡',
     'until': '2026-12-16',
     # 三个并排入口：商店 / 任务奖励 / 关卡（顺序见上面那句「不能照抄」）
-    'entry': {'tpl': 'DS_entry.png', 'roi': [100, 536, 300, 29],
-              'tap': [250, 555], 'wait': 6.0},
+    'entry': {'tpl': 'DS_entry.png', 'roi': [97, 492, 340, 73],
+              'tap': [267, 529], 'wait': 6.0},   # 12-09 换版：白卡片，见下文
     'zones': {'base': {'tpl': 'DS_zone.png', 'label': '美梦时间',
-                       'roi': [1007, 550, 113, 117], 'tap': [1063, 607]}},
+                       'roi': [1007, 550, 113, 117], 'tap': [1063, 607]},
+              # 12-09 16:00 EX 开放后才有的第四个入口
+              'ex':   {'tpl': 'DS_ex.png', 'label': '嬉闹惊梦',
+                       'roi': [1141, 461, 119, 112], 'tap': [1201, 517]}},
     'tools': {
         'shop':   {'tpl': 'DS_shop.png', 'label': '星光集市',
                    'roi': [600, 600, 117, 97], 'tap': [658, 648]},
@@ -1319,6 +1366,33 @@ ex 16 分、s 12.5 分、reward 17.5 分、claim 21~23 分，全都压着阈值 
 模板在 1/4 尺度上失真」的问题，现在粗扫排序后取相互隔开「半个模板」的前 3 个
 候选各自精修，命中 `_EARLY_STOP` 就提前收工。真命中本来就 0~6 分，早停，不多
 花钱；只有「看着有点像但位置不对」的帧才多算两份。
+
+**终端页横幅会随活动进度换版，模板和 `roi` 要一起换**（2026-12-09，DS 的 EX
+关 16:00 开放）：那条横幅原先是「<星星不愿入睡>活动已开放」一行小字条
+（450×44，1920 口径 y=804），EX 一开就变成「"嬉闹惊梦"内关卡已开放」的白色
+卡片，还叠了 5/10 进度条和「6天」倒计时，整体上移到 y≈774。老模板定点比对
+**29 分**（阈值 16）→ `_to_terminal` 连着六轮都报「没看到活动提示条」，导航
+直接失败。重抠两条铁律：
+
+- **只抠白卡片左半（白底 + 文字）**，别把下面的黄色进度条和「6天」胶囊抠
+  进去——那两个数字天天在变（5/10 → 6/10、6天 → 5天），第二天就失配；
+- 白卡片是半透明白、低对比，仍然走 `_entry_here` 定点比对，别改成整屏搜。
+  新模板 510×110，同一帧 0.0 分；`roi` 用 `[97,492,340,73]`（宽高正好是
+  模板 ÷1.5），冒烟 B44 会拿「roi 尺寸 ≈ 模板尺寸 / 1.5」和「roi 中心 ≈ 兜底
+  tap」两条把它钉住。
+
+**EX 关走 `zones.ex`，只在活动主页点得到**（2026-12-09）：活动主页右下角第四
+个入口「嬉闹惊梦」（英文 Thrills and Giggles），点进去是**另一张散点地图**
+（左上角 `OPERATION DS-EX-x`），不是 base 那张。注意两点：
+
+- 地图页上那对「美梦时间 / 嬉闹惊梦」跳转入口会**缩得比主页小**，同一批模板
+  在地图页只有 14~25 分（阈值 12 够不着）。所以 `run()` 一律先回活动主页再点
+  分区，别指望在地图页之间直接切；
+- DS 走 `handoff`（见 `scatter.LAYOUTS['DS']`），导航只负责把界面送到 EX
+  地图，EX-1~8 的选关由 MaaCore 的作业接管。
+
+真机复验：`eventnav.run(touch, 'DS-EX-1')` 13.1 秒到 EX 地图（提示条 6.5 分、
+「嬉闹惊梦」0.8 分）。
 
 
 **「最新活动」怎么落到代号**：`eventnav.match_name` 认活动名 / 代号 /
