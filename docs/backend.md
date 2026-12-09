@@ -855,13 +855,26 @@ EX-1 之后又往后补了一关凑数，白烧一整轮理智。预检会把前
 **③ 分段扫图（`skill_sweep`）**
 
 - `_sweep_segments` 把活动拆成「普通关 / EX / S 关」。老活动没有 S 关就只有
-  两段；`tiers` 可以只挑一段，`raid` 控制 EX（both/raid/normal）。
+  两段；`tiers` 可以只挑一段，`raid` 控制 EX 与 S（both/raid/normal）。
+- **S 段默认也打突袭**（2026-12-10 用户口径，覆盖 2026-11-23 的「S 突袭没奖励」）：
+  新活动的 EX / S 突袭必打，首通奖励都在突袭那档。`s_raid` 默认 `True`，
+  只有用户明说「S 不要突袭」才传 `sRaid=false`；`raid='normal'` 时 S 段也跟着
+  只普通。段名分别是 `S 关·普通+突袭` / `S 关·突袭` / `S 关`。
+- **复刻活动：去年打过只补最后一关 EX 的突袭**（2026-12-10）：`reprint_done=True`
+  （`skill_sweep` 的 `reprintDone`）且导航条目 `eventnav.ENTRIES[...]['reprint']`
+  为真时，直接返回一段 `OS-EX-8·突袭`，普通关 / 其它 EX 关 / S 关都不排——
+  去年打过的话首通奖励只剩最后一关 EX 的突袭。不是复刻活动时忽略这个参数并
+  打一行日志（照新活动全套）。判断活动是不是复刻只认导航条目的 `reprint`，
+  别在 `_sweep_segments` 里另抄一份。
 - **EX 的普通与突袭不拆段**（2026-12-10 用户口径）：`raid='both'` 时是一段
   `EX 关·普通+突袭`、`variant='both'`，段内按关卡交错——EX-1 普 → EX-1 突 →
   EX-2 普 …。两档的作业阵容往往一模一样，先全普通再全突袭等于把同一套编队
   来回重做一遍；交错由 `_select_ops` 的 `both` 分支保证（每关 `_add` 普通
   紧接 `_add` 突袭）。**别在 `_sweep_segments` 里把 codes 展开成重复项**：
   段里每关只出现一次，展开是 `_select_ops` 的事。
+- `_select_ops` 的 `raid='auto'`（`skill_fight` 没传难度）在活动 **EX / S 关**
+  上按 `both` 排（2026-12-10：突袭必打），其余关卡仍只排普通；用户明说
+  「普通」（`raid='normal'`）时一律只普通，不许升级。
 - 每段开始前用 `skill_navigate` **重新导航**：EX 和 S 是活动地图里不同的
   分区，MAA 的 Copilot 只认当前分区上的关卡名（见 `_run_fight_batch` 的注释）。
   2026-11-22 起 `run_core` 自己也会按分区切段（见 ②a），这条只剩「sweep 想
