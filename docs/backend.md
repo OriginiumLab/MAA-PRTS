@@ -1789,6 +1789,48 @@ MAA 作业集合也会自动点，就是可能卡 1 分钟」，要求「确定�
 - 作业站真没有 TR-1 的作业 → 直接 `ValueError`（「这一关不打掉后面的关在地图上
   还没解锁」），不硬跑、不改口说已经挂上。
 
+**2026-12-09：补链只看分区**（用户报「让它打 EX 关卡，他死都要加上 TR-1，
+打完 TR-1 就直接切号」）。`_pad_chain()` 以前无条件补 `chain`，用户只点名
+`DS-EX-1~8` 也会先塞一条 `DS-TR-1`：白烧 9 理智、多切一次分区，而且 TR-1 那段
+一跑完界面就回了基础区，看着就像「打完 TR-1 就切号」。现在先算
+`maaplan.zone_of()`（和分段导航同一套口径）：
+
+- 点名的关**全在 `ex` / `s` / `mo` 分区** → 不补，日志写「不在珍珠链上」。
+  TR-1 解锁的是基础区那串珍珠，EX / S 在活动主页另一个分区，跟它没关系；
+- 点名的关里有 `base`（ST-1 / TR-1 / DS-n）→ 照旧补，2026-12-02 的口径不变。
+
+### MAA 资源过期：作业集会被整条拒收（2026-12-09）
+
+现象：`DS-TR-1` 那段跑完，第二段 EX 一 `append` 就报
+`EngineError: MaaCore 不接受这个任务：Copilot {...}`，整号被判失败直接切下一个。
+
+根因**不在我们的参数**：MaaCore 的 `CopilotTask::set_params` 拿作业文件里的
+`stage_name`（`act56side_ex01`）去 `resource/Arknights-Tile-Pos/overview.json`
+查关卡，查不到就整条拒收（`asst.log` 里是
+`Assistant::append_task | invalid params: {...}`，`AsstAppendTask` 返回 0）。
+用户那台 MAA 的 resource 停在 **12-02**，而 DS 的 EX 关是 12-09 16:00 才开，
+`overview.json` 里还没有 `act56side_ex01~08` —— 所以 TR-1（早就有）能打、EX 全被拒。
+
+处置：
+
+1. 资源要更新到含这批判关卡的版本。MAA 上游 `MaaAssistantArknights/MaaResource`
+   在 12-09 19:41 已经带上 16 张地图（普通 + `#f#` 突袭）。`raw.githubusercontent.com`
+   在国内拉不动，走 `api.github.com` 的 git blobs（base64）下载；
+2. **只增量合并**，别整份覆盖 `overview.json`（不然会引用本地没有的新地图，把
+   别的关搞坏）：拿上游 `act56side_ex*` 的条目并进本地 `overview.json`，再把 16 个
+   `act56side_ex0x-*.json` 放进 `Arknights-Tile-Pos/`。补完同一个作业集立刻被接收
+   （实测 `copilot_list` 里「同一份文件普通+突袭」也照收，说明拒收跟判重无关）；
+3. 代码侧加诊断：`maaplan.maa_resource_stages()` 读 `overview.json` 的 `stageId`
+   做白名单，`_unknown_stages()` 用我们资源包的 `stageId` 把导航名（`DS-EX-1`）
+   换算过去比对。两处用：
+   - **挂之前**（`skills._warn_maa_res`，`fight` 里 `copilotList` 排完就调）——
+     日志写明「当前 MAA 资源里没有 X …先去更新资源再挂，否则这几段一定失败」。
+     等 `append` 报错再说就晚了：前面几段（TR-1）的理智已经烧掉，只提醒不改排程；
+     读不到 `overview.json` 时闭嘴，交给 MaaCore 判。
+   - **失败时**（`_run_tail` 里 `append` 抛异常先查这个集合）——命中就写
+     「MAA 资源里没有 X：resource 还是旧版…这一段跳过」并把 `finished` 置 False，
+     不再把环境问题报成一句冷冰冰的 EngineError；没命中才原样 `raise`。
+
 ### 一关怎么算结束（2026-11-23 补齐，三个坑一起踩过）
 
 单作业模式下 MaaCore 的收尾回调**不是只有 Completed/Error 两种**，这三种都要认：
