@@ -1155,6 +1155,26 @@ def _pad_chain(stages, mode, log):
     return pre, added
 
 
+def _warn_maa_res(rows, maa_dir, log):
+    """挂作业集**之前**提醒：MAA 资源旧版时这几关会被整条拒收
+
+    MaaCore 的 ``CopilotTask::set_params`` 拿作业里的 ``stage_name`` 去
+    ``resource/Arknights-Tile-Pos/overview.json`` 查，查不到就整条任务拒收
+    （``AppendTask`` 返回 0）。新活动刚放出来的 EX 关、当天加的突袭，MAA 那边
+    的 resource 常常还没同步——等到 append 报错再讲，前面的段已经白打了。
+
+    只在**判断得出**缺关时提醒（读不到资源文件就闭嘴，交给 MaaCore 判）；
+    不改变排程，用户可能就想先把已有的关跑掉。返回缺的关（便于测试）。
+    """
+    miss = maaplan._unknown_stages(rows or [], maa_dir)
+    if miss:
+        log('注意：当前 MAA 资源里没有 %s —— MAA 的 resource 停在旧版（新开的'
+            '关卡还没同步进 Arknights-Tile-Pos），MaaCore 会整条拒收这条作业集。'
+            '先去 MAA 里把资源更新到最新再挂，否则这几段一定失败；实在要在旧'
+            '资源上跑，就把这几关去掉' % '、'.join(miss))
+    return miss
+
+
 def _tidy_stage_list(stages, asked, log):
     """预检后的名单核对：只留「用户点名的关 + 游戏内前置关」
 
@@ -1504,6 +1524,13 @@ def skill_fight(params, log, tid=None):
             if grp.get(True):
                 bits.append('突袭 %s' % '、'.join(grp[True]))
             log('难度：%s（一共 %d 趟）' % (' + '.join(bits), len(rows)))
+        # 挂之前就查一遍 MAA 资源：新开的关（活动刚放出来的 EX/突袭）在 MaaCore
+        # 那份 ``resource/Arknights-Tile-Pos/overview.json`` 里常常还没有，这时
+        # 整条作业集会被**拒收**（asst.log: ``append_task | invalid params``），
+        # 表现是前面几段白打、然后直接切号。等 append 报错再说已经晚了（TR-1
+        # 那 9 理智已经烧掉了），所以这里提前把风险说清楚，让人先去更新资源。
+        # 2026-12-09 用户报的就是这个：MAA 资源停在 12-02，DS-EX-1~8 全被拒。
+        _warn_maa_res(rows, spec.get('maaDir') or '', log)
     if with_nav:
         log('带唤醒+导航的全套流程')
     else:

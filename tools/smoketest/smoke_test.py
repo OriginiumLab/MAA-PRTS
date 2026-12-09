@@ -9086,7 +9086,7 @@ def main():
                 lambda: check_ef_art(tmp))
         r.check('B96 终末地练度：整账号一次拉 / 字段精简 / 竖图保比例',
                 lambda: check_ef_train(tmp))
-        r.check('B97 解锁链只补基础区 / MAA 资源缺关卡要说清楚',
+        r.check('B97 解锁链只补基础区 / MAA 资源缺关卡要提前说',
                 lambda: check_chain_zone_and_res(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -9806,7 +9806,10 @@ def check_chain_zone_and_res(tmp):
       · ``maaplan._unknown_stages`` 要能认出「MaaCore 的 resource 里没有这关」
         （``Arknights-Tile-Pos/overview.json``）。2026-12-09 的 DS-EX-1~8 全被
         拒收就是 MAA 资源停在 12-02、EX 关 16:00 才开，当时只报一句
-        EngineError，整号判失败——看着就是「打完 TR-1 就切号」。
+        EngineError，整号判失败——看着就是「打完 TR-1 就切号」；
+      · ``skills._warn_maa_res`` 在**挂作业集之前**就把这件事讲出来：等
+        append 报错已经晚了，前面几段（TR-1）的理智白烧。读不到资源文件
+        时不提醒（判断不了就别吓人），也不改排程。
     """
     _reset_config(tmp)
     sys.path.insert(0, os.path.join(REPO, 'backend'))
@@ -9862,6 +9865,24 @@ def check_chain_zone_and_res(tmp):
                            can_reuse_nav=True)
     assert ok is False, '资源缺关卡被当成跑完了'
     assert any('MAA 资源里没有 DS-EX-1' in x for x in logs), logs
+
+    # ---- ④ 挂之前就要提醒（别等 TR-1 那 9 理智烧完才说） ----
+    logs = []
+    assert skills._warn_maa_res([{'stage_name': 'DS-1'}], d,
+                                logs.append) == []
+    assert logs == [], logs
+    _dump({'act56side_01', 'act56side_tr01'})
+    logs = []
+    assert skills._warn_maa_res(
+        [{'stage_name': 'DS-EX-1'}, {'stage_name': 'DS-1'}], d,
+        logs.append) == ['DS-EX-1']
+    assert len(logs) == 1 and '更新到最新' in logs[0] \
+        and 'DS-EX-1' in logs[0], logs
+    logs = []
+    assert skills._warn_maa_res([{'stage_name': 'DS-EX-1'}],
+                                 os.path.join(tmp, 'none'),
+                                 logs.append) == []
+    assert logs == [], logs
 
 
 def check_plan_env_gate(tmp):

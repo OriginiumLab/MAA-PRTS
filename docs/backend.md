@@ -1822,9 +1822,14 @@ MAA 作业集合也会自动点，就是可能卡 1 分钟」，要求「确定�
    （实测 `copilot_list` 里「同一份文件普通+突袭」也照收，说明拒收跟判重无关）；
 3. 代码侧加诊断：`maaplan.maa_resource_stages()` 读 `overview.json` 的 `stageId`
    做白名单，`_unknown_stages()` 用我们资源包的 `stageId` 把导航名（`DS-EX-1`）
-   换算过去比对。`_run_tail` 里 `append` 抛异常时先查这个集合：命中就写
-   「MAA 资源里没有 X：resource 还是旧版…这一段跳过」并把 `finished` 置 False，
-   不再把环境问题报成一句冷冰冰的 EngineError；没命中才原样 `raise`。
+   换算过去比对。两处用：
+   - **挂之前**（`skills._warn_maa_res`，`fight` 里 `copilotList` 排完就调）——
+     日志写明「当前 MAA 资源里没有 X …先去更新资源再挂，否则这几段一定失败」。
+     等 `append` 报错再说就晚了：前面几段（TR-1）的理智已经烧掉，只提醒不改排程；
+     读不到 `overview.json` 时闭嘴，交给 MaaCore 判。
+   - **失败时**（`_run_tail` 里 `append` 抛异常先查这个集合）——命中就写
+     「MAA 资源里没有 X：resource 还是旧版…这一段跳过」并把 `finished` 置 False，
+     不再把环境问题报成一句冷冰冰的 EngineError；没命中才原样 `raise`。
 
 ### 一关怎么算结束（2026-11-23 补齐，三个坑一起踩过）
 
