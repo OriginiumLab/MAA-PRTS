@@ -172,6 +172,13 @@ MaaCore 拿到 `is_raid=true` 会自己点 `ChangeToRaidDifficulty` 切难度，
   `base / ex / s`，每个都有兜底 `tap` 和 `roi`，EX 与 S 的 ROI 不能重叠
   （否则同一个按钮两段互相抢）
 - 路由：`goto_stage_list('TL-EX-1')` 先走 `eventnav.run`，不再去点老的活动大图
+
+**2026-12-09 补（DS 的 EX 关开放）**：`zones` 变成 `base + ex` 两档，新增
+`DS_ex.png`（活动主页右下「嬉闹惊梦」）；同时加了一条**标定自检**——每个
+`entry` / `zones` / `tools` 条目都要满足「`roi` 中心 ≈ 兜底 `tap`」（±6）和
+「`roi` 宽高 ≈ 模板尺寸 ÷1.5」（±4）。这条是冲着当天那次返工来的：终端页横幅
+从小字条换成白卡片，模板和 `roi` **同时**失效，导航卡在「找不到活动提示条」
+六轮。以后谁换模板忘了改 `roi`，冒烟当场抓。
 - 重挂前回活动关卡界面：`_leave_result` 第一下必须点在 `_RESULT_TAP`
   （MAA ClickCorner，在地图上点了也不误触），**第一帧不许用 probe 判**；
   点完 `probe == 'map'` 就放行且不再导航；点满 3 次仍不是地图时退回
