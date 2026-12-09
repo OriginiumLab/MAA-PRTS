@@ -856,6 +856,15 @@ def _client_cn(conn):
 # 解法：把作业按「活动 + 分区」切成若干段，段与段之间停一下 MAA，点掉结算页、
 # 重新导航到下一段的分区，再把那一段排进去。多花 10~15 秒，换「作业永远排在
 # 它该在的那一页上」。
+def zone_of(stage_code):
+    """``_zone_of`` 的公开名：``skills`` 判「要不要补解锁链」也要同一套口径
+
+    补 TR-1 这类解锁链只对基础区有意义，判断必须和分段导航一致，所以对外露
+    一个不打下划线的名字，别让别的模块自己再抄一份 ``zone_kind``。
+    """
+    return _zone_of(stage_code)
+
+
 def _zone_of(stage_code):
     """关卡代号 → 分区类型（``base`` / ``ex`` / ``s`` / ``mo``）
 
@@ -2248,6 +2257,72 @@ def _wait_run(eng, total, log, state):
                 state['last_log'] = time.time()
 
 
+#: MAA resource 的关卡表缓存：``(overview.json 路径, mtime) -> {stageId}``
+_RES_IDS = {}
+
+
+def maa_resource_stages(maa_dir):
+    """MAA 资源认得的关卡 stageId 集合；读不到返回 ``None``
+
+    MaaCore 的 ``CopilotTask::set_params`` 拿作业里的 ``stage_name`` 去
+    ``resource/Arknights-Tile-Pos/overview.json`` 里查，查不到就**整条任务
+    拒收**（asst.log: ``Assistant::append_task | invalid params``，
+    ``AsstAppendTask`` 返回 0，我们这边看到的是「MaaCore 不接受这个任务」）。
+
+    2026-12-09 用户挂 DS-EX-1~8 全失败就是这条：MAA 的 resource 停在 12-02
+    （``Arknights-Tile-Pos/overview.json`` 里没有 act56side_ex01~08，EX 关
+    12-09 16:00 才开），所以 TR-1 那段能打、EX 那段一 append 就被拒，号被判
+    失败后直接切下一个——表现成「打完 TR-1 就切号」。补上上游的 16 张 EX 地图
+    后同一个作业集立刻被接收（实测）。
+
+    只做诊断用：读不到文件 / 我们不认识这个代号时一律不拦，交给 MaaCore 判。
+    """
+    d = str(maa_dir or '').strip()
+    if not d:
+        return None
+    p = os.path.join(d, 'resource', 'Arknights-Tile-Pos', 'overview.json')
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return None
+    key = (p, mt)
+    if key in _RES_IDS:
+        return _RES_IDS[key]
+    try:
+        with open(p, encoding='utf-8') as f:
+            raw = json.load(f)
+    except Exception:                       # noqa: BLE001 诊断不能拖垮开打
+        return None
+    ids = {str((v or {}).get('stageId') or '').lower()
+           for v in (raw.values() if isinstance(raw, dict) else [])
+           if isinstance(v, dict)}
+    ids.discard('')
+    _RES_IDS.clear()                        # 只留最新一份，别让它随 mtime 涨
+    _RES_IDS[key] = ids
+    return ids
+
+
+def _unknown_stages(rows, maa_dir):
+    """作业行里 MaaCore 不认识的关（空列表 = 判断不了 / 全都认识）
+
+    作业行给的是**导航名**（``DS-EX-1``），MaaCore 查的是作业文件里的
+    ``stage_name``（``act56side_ex01``），中间要用我们自己资源包的
+    ``stageId`` 换算一次。
+    """
+    ids = maa_resource_stages(maa_dir)
+    if not ids:
+        return []
+    from . import resources
+    out = []
+    for r in rows or []:
+        code = str(r.get('stage_name') or '')
+        st = resources.stage_by_code(code) or {}
+        sid = str(st.get('stageId') or '').lower()
+        if sid and sid not in ids:
+            out.append(code)
+    return out
+
+
 def _run_tail(eng, tail, spec, state, log, conn, d, deadline, can_reuse_nav=False):
     """排 tail 并开打；抄作业跨分区时中间停下来导航，返回「最后是否跑完」
 
@@ -2330,7 +2405,20 @@ def _run_tail(eng, tail, spec, state, log, conn, d, deadline, can_reuse_nav=Fals
             log('导航%s：%s' % ('完成' if nav_ok else '失败', nav_why))
 
         log('第 %d/%d 段：%s' % (i + 1, len(segs), _seg_label(seg)))
-        eng.append('Copilot', _copilot_params(seg['rows'], spec))
+        try:
+            eng.append('Copilot', _copilot_params(seg['rows'], spec))
+        except Exception:                   # noqa: BLE001 先看是不是资源过期
+            miss = _unknown_stages(seg['rows'], spec.get('maaDir') or d)
+            if not miss:
+                raise
+            # 资源停在旧版本：MaaCore 拒收整条作业集，不是我们的参数写错了。
+            # 以前这里直接抛，整号记成「有步骤没成功」然后切下一个号，日志里
+            # 只有一句冷冰冰的 EngineError（2026-12-09 用户就是这样一脸问号）。
+            log('MAA 资源里没有 %s：MAA 的 resource 还是旧版（新开的关卡还没'
+                '同步进 Arknights-Tile-Pos），MaaCore 会拒收整条作业集。'
+                '先更新 MAA 的资源再挂；这一段跳过' % '、'.join(miss))
+            finished = False
+            continue
         if not eng.start():
             raise RuntimeError('AsstStart 返回失败')
         if not _wait_run(eng, max(1.0, deadline - time.time()), log, state):
