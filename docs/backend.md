@@ -203,6 +203,41 @@ pywebview 窗口与浏览器直开都是同源，不受影响。
 
 两个流程共用 `concurrency: pack-data-write`：同时跑必然互相覆盖，后推的赢。
 
+#### 上游滞后：人工补包（2026-12-09）
+
+EX 关 16:00 开，客户端一直「已是最新」——不是客户端坏了，是**上游没跟上**：
+`yuanyan3060/ArknightsGameResource` 的 `stage_table.json` 停在 12-02，
+`pack.yml` 就算准点触发也只会生成同样的包（12-06 那两次提交只动了别的表，
+`content_fingerprint` 没变，所以流水线自己报「内容一致，本次不推送」）。
+
+判据（先确认是上游问题，别急着改客户端）：
+
+```bash
+gh api "repos/yuanyan3060/ArknightsGameResource/commits?path=gamedata/excel/stage_table.json&per_page=3" \
+  -q '.[] | .sha[0:8] + " " + .commit.author.date'
+gh api "repos/Kengxxiao/ArknightsGameData/commits?path=zh_CN/gamedata/excel/stage_table.json&per_page=3" \
+  -q '.[] | .sha[0:8] + " " + .commit.author.date'
+```
+
+`Kengxxiao/ArknightsGameData` 是原始游戏格式，更新快得多（16:01 就有 EX 了），
+但**路径带 `zh_CN/` 前缀、没有 `version` 文件、星级是 `"TIER_6"` 写法**，
+所以只能当补包源，不能直接换 `UPSTREAM`。补包流程：
+
+1. 下载 8 张表到 `<tmp>/gamedata/excel/`（源 `zh_CN/gamedata/excel/<name>.json`），
+   `version` 仍从 `yuanyan3060` 的根目录拿（客户端版本号，EX 热更不变它）；
+2. `sync_pack.py --from-dir <tmp> --sha <Kengxxiao 的 sha> --commit-time <提交时间> --force`
+   —— 生成、条数校验、写 manifest 都走原逻辑，`make_pack._rarity` 已兼容两种星级写法；
+3. 把 `arknights.json` 的 `version` 改成**生成日期**（`2026.12.09`），`gameVersion`
+   保持真实客户端版本——否则客户端 toast 会说「已更新到 2026.11.27」，用户以为没更新；
+4. `pack-data` 上**用 worktree**：`git fetch origin pack-data` → `git worktree add`
+   → 覆盖三个 json → `git config core.autocrlf false`（`_verify` 比的是文件字节的
+   sha256，git 一转换就校验失败）→ commit → push（普通 push 即可，下次 CI 的强推
+   会把历史压回一条）。
+
+补完 `pack-data` 后，客户端下次启动就会静默换包；**已装版还能顺手覆盖
+`<exe 目录>/resources/arknights.json`**，省掉一次下载。CI 那边的「条数只增不减」
+会自动拦住回退：上游追上来之前，`pack.yml` 每次都会报「这些字段比现有包少」并跳过。
+
 ### 程序本体自动更新（`appupdate.py`）
 
 和资源包是两条完全独立的链路：资源包 0.6 MB、静默换掉；程序 13 MB、
@@ -306,9 +341,17 @@ TR-11 → 2-1 → S2-1 → 2-2 → S2-2 → S2-3 → S2-4 → 2-3 → TR-12 → 
 ```
 
 - `TL-TR-1` 排在 `TL-1` **前面**（解锁条件是 `act55side_st01`）
+- `DS-TR-1` 排在 `DS-ST-1` **后面**（解锁条件是 `act56side_st01`；2026-12-09 补表）
 - `0-1` 的下一关是 `TR-1`，`TR-1` 的下一关是 `0-2`
 - `2-1` 的下一关是 `S2-1`，`S2-1` 的下一关是 `2-2`，`S2-4` 打完才轮到 `2-3`
 - 表里没有的 TR（IG 联机教学、塔 `lt_tr_01`）按「位置未知」排到所在章最前面
+
+**每开一个新活动，`TR_AFTER` 要补一条（2026-12-09 踩到）**：DS 的 EX 关进包
+之前，`scatter.sort_rows` 因为「有人查不到 flow_key」整体退回固定顺序
+（ST → TR → 普通 → EX），TR 位置错了也看不出来；EX 关一进 flow，`complete`
+成立、改按 `flow_key` 排，`act56side_tr01` 没登记就被当「位置未知」塞到
+`DS-ST-1` 前面，推图顺序反过来（冒烟 B92 当场崩）。判据就是 `stage_table`
+里该 TR 的 `unlockCondition.stageId`。
 
 **同名代号只能认「最新活动」那条（2026-12-02 晚修）**：`stageplan.stage_index()`
 以前用 `setdefault` 建 `{代号: 资源行}`，同名代号留下的是**资源包里的第一条**。
