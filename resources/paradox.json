@@ -2216,8 +2216,8 @@
 "count": 316,
 "fingerprint": "aabace29",
 "gameVersion": "26-11-27-15-06-12-14016618",
-"generatedAt": "2026-12-02T14:29:02",
+"generatedAt": "2026-12-09T08:01:51Z",
 "schema": 2,
-"source": "maaprts-pack-s0ktlslz",
-"sourceCommit": "74bff017962d60be0f711dae8bd97b2e14fbd807"
+"source": "efsrc",
+"sourceCommit": "9aeb1e8b"
 }
