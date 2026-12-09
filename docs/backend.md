@@ -537,7 +537,7 @@ API：`POST /api/skill/run`（body：`{"skill": ..., "params": {...}}`）、`GET
 | `signin` | 森空岛签到（单号 / 全部） | `signin.run` |
 | `weekly` | 周目编排：ST 关自动过剧情、连续战斗关合并成 fight 批次、EX 收尾；**任何一步失败立即停**并在日志写明卡在哪关 | 本文件 `_cycle_rows` + `_cycle_sort_key` |
 | `train` | 培养干员：精英化 / 技能基础等级 / 专精，可一次排多个；材料不足**暂停**并落盘剩下的计划 | `maaplan.run_core` 的 `OperProgress` 任务 |
-| `sweep` | 扫图：普通 → EX 普通 → EX 突袭 → S 关，段间自动重新导航 | 本文件 `_sweep_segments` |
+| `sweep` | 扫图：普通 → EX（每关普通+突袭连着打）→ S 关，段间自动重新导航 | 本文件 `_sweep_segments` |
 | `tool` | MAA 牛杂小工具（小游戏 / 活动商店 / 绿票商店 / 黄票商店） | `maatools` + `eventnav.run_tool`；常驻商店走 `stagenav.reach_home` |
 | `claim` | 领活动奖励：进奖励页点「一键领取」（纯 adb，不连 MaaCore） | `eventnav.claim_reward` |
 
@@ -854,13 +854,20 @@ EX-1 之后又往后补了一关凑数，白烧一整轮理智。预检会把前
 
 **③ 分段扫图（`skill_sweep`）**
 
-- `_sweep_segments` 把活动拆成「普通关 / EX 普通 / EX 突袭 / S 关」。老活动
-  没有 S 关就只有三段；`tiers` 可以只挑一段，`raid` 控制 EX（both/raid/normal）。
+- `_sweep_segments` 把活动拆成「普通关 / EX / S 关」。老活动没有 S 关就只有
+  两段；`tiers` 可以只挑一段，`raid` 控制 EX（both/raid/normal）。
+- **EX 的普通与突袭不拆段**（2026-12-10 用户口径）：`raid='both'` 时是一段
+  `EX 关·普通+突袭`、`variant='both'`，段内按关卡交错——EX-1 普 → EX-1 突 →
+  EX-2 普 …。两档的作业阵容往往一模一样，先全普通再全突袭等于把同一套编队
+  来回重做一遍；交错由 `_select_ops` 的 `both` 分支保证（每关 `_add` 普通
+  紧接 `_add` 突袭）。**别在 `_sweep_segments` 里把 codes 展开成重复项**：
+  段里每关只出现一次，展开是 `_select_ops` 的事。
 - 每段开始前用 `skill_navigate` **重新导航**：EX 和 S 是活动地图里不同的
   分区，MAA 的 Copilot 只认当前分区上的关卡名（见 `_run_fight_batch` 的注释）。
   2026-11-22 起 `run_core` 自己也会按分区切段（见 ②a），这条只剩「sweep 想
   按 tiers 分组算作业」的意义。
-- 段内 `_select_ops(strict=True)`：普通段不拿突袭作业顶，反之亦然。
+- 段内 `_select_ops(strict=True)`：普通段不拿突袭作业顶，反之亦然；
+  `variant='both'` 的段每关要两档（没有突袭作业的关只排普通，日志会点名）。
 - 每段一次 `run_core`（带 retry 池），段与段之间靠导航衔接。
 
 ## 多 MAA / 多模拟器 + 一条龙（`plan_groups` / `run_batch`，2026-11-22）

@@ -154,9 +154,11 @@ MaaCore 拿到 `is_raid=true` 会自己点 `ChangeToRaidDifficulty` 切难度，
   且作业换成了候选里的下一份（`_202.json`）；日志有「换作业重挂：SV-EX-2」、
   绝不出现已成功的 `SV-EX-1`；返回值 `mark` 非 None
 - `_sweep_segments`：`['SV-1','SV-2','SV-EX-1','SV-S-1']` → 段名
-  `普通关 / EX 关·普通 / EX 关·突袭 / S 关`，variant `normal/normal/raid/normal`；
-  `raid='normal'` 塌成三段；`tiers=['ex']` 只出 EX 两段；剧情关（ST）不进计划；
-  **`raid='raid'` 时 S 段仍是 normal**（S 突袭没奖励），要突袭得显式
+  `普通关 / EX 关·普通+突袭 / S 关`，variant `normal/both/normal`（2026-12-10
+  起 EX 的普通+突袭合成一段，段内由 `_select_ops` 的 both 分支按关卡交错：
+  EX-1 普 → EX-1 突 → EX-2 普…；段里 `codes` 每关仍只出现一次）；
+  `raid='normal'` 塌成三段；`tiers=['ex']` 只出一段 `EX 关·普通+突袭`；剧情关（ST）
+  不进计划；**`raid='raid'` 时 S 段仍是 normal**（S 突袭没奖励），要突袭得显式
   `s_raid=True` 才会变 `raid`
 
 ### B44 当期活动导航（2026-11-19）

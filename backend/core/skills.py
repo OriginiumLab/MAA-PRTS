@@ -2279,6 +2279,11 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=False):
     ``s_raid`` 默认关：**S 关突袭没有奖励**（用户 2026-11-23：「太变态了，
     刷那个没有奖励」），以前 raid='raid' 会把 S 段一起排成突袭，等于白烧
     理智。要 S 突袭必须显式传 s_raid=True。
+
+    2026-12-10 用户口径：``raid='both'`` 不再把 EX 拆成「8 关普通一段 +
+    8 关突袭一段」，而是**合成一段、按关卡交错**（EX-1 普 → EX-1 突 →
+    EX-2 普 …）。两档的编队阵容常常一模一样，先全普通再全突袭等于把同一套
+    编队来回重做一遍；交错着打，MAA 换关时省一轮折腾。
     """
     from . import resources
     res = resources.resolve(keyword)
@@ -2296,10 +2301,15 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=False):
             continue
         codes = [s['code'] for s in rows]
         label = _SWEEP_TIER_CN.get(k, k.upper())
-        if k == 'ex' and raid != 'normal':
-            if raid == 'both':
-                out.append({'name': label + '·普通', 'codes': codes,
-                            'nav': codes[0], 'variant': 'normal'})
+        if k == 'ex' and raid == 'both':
+            # 2026-12-10 用户口径：**同一关的普通 + 突袭连着打**（先普通再
+            # 突袭），不要先 8 关普通、再回头 8 关突袭——两档的作业阵容往往
+            # 一模一样，MAA 每换一关都要重新编队，连着打能少折腾一轮。
+            # 段内按关卡顺序排，``variant='both'`` 让 _select_ops 每关自己
+            # 排「普通 → 突袭」两条（顺序也由它保证）。
+            out.append({'name': label + '·普通+突袭', 'codes': codes,
+                        'nav': codes[0], 'variant': 'both'})
+        elif k == 'ex' and raid != 'normal':
             out.append({'name': label + '·突袭', 'codes': codes,
                         'nav': codes[0], 'variant': 'raid'})
         else:
@@ -2314,7 +2324,7 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=False):
 @skill("sweep", "一键扫图：普通→突袭→S 逐段导航挂机（失败自动换作业）",
        needs_game=True, aliases=("扫图",))
 def skill_sweep(params, log, tid=None):
-    """一键扫图：普通关 → EX 普通 → EX 突袭 → S 关，逐段导航 + 挂机
+    """一键扫图：普通关 → EX（每关普通+突袭连着打）→ S 关，逐段导航 + 挂机
 
     用户 2026-11-19 的期望 4：「skill 联动可以做到挂完普通导航到突袭，再挂
     突袭的作业集合，再导航到 S，再挂 S 关卡」。三件事这里一起做掉：

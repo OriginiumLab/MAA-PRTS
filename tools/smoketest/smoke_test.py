@@ -4313,7 +4313,10 @@ def check_battle_retry(tmp):
         copilot.fetch_prepared, skills._default_maa_dir = old
         maaplan._leave_result = old_leave
 
-    # ④ 分段扫图：普通 → EX 普通 → EX 突袭 → S
+    # ④ 分段扫图：普通 → EX（每关普通+突袭连着）→ S
+    # 2026-12-10 用户口径：EX 段不再拆「先 8 关普通、再 8 关突袭」，合成一段、
+    # 段内按关卡交错（EX-1 普 → EX-1 突 → EX-2 普…）：两档阵容常常一样，
+    # 连着打省掉一轮轮重新编队。
     old_res = resources.resolve
     resources.resolve = lambda kw: {
         'mode': 'activity', 'title': '测试活动', 'stages': [
@@ -4324,15 +4327,18 @@ def check_battle_retry(tmp):
             {'code': 'SV-ST-1', 'story': True, 'stageId': 'act55side_st01'}]}
     try:
         segs, title = skills._sweep_segments('SV', lambda *_: None)
-        assert [s['name'] for s in segs] == ['普通关', 'EX 关·普通',
-                                            'EX 关·突袭', 'S 关'], segs
-        assert [s['variant'] for s in segs] == ['normal', 'normal', 'raid',
-                                                'normal'], segs
+        assert [s['name'] for s in segs] == ['普通关', 'EX 关·普通+突袭',
+                                            'S 关'], segs
+        assert [s['variant'] for s in segs] == ['normal', 'both', 'normal'], segs
         assert all('ST-' not in c for s in segs for c in s['codes']), segs
+        # 交错靠 _select_ops 的 both 分支（每关 _add 普通 → _add 突袭），
+        # 段里的 codes 仍然每关只出现一次，别自己展开成重复项
+        exseg = next(s for s in segs if s['variant'] == 'both')
+        assert exseg['codes'] == ['SV-EX-1'], exseg
         segs2, _ = skills._sweep_segments('SV', lambda *_: None, raid='normal')
         assert [s['name'] for s in segs2] == ['普通关', 'EX 关', 'S 关'], segs2
         segs3, _ = skills._sweep_segments('SV', lambda *_: None, tiers=['ex'])
-        assert [s['name'] for s in segs3] == ['EX 关·普通', 'EX 关·突袭'], segs3
+        assert [s['name'] for s in segs3] == ['EX 关·普通+突袭'], segs3
         # ⑤ S 关突袭没奖励（用户 2026-11-23「太变态了，刷那个没有奖励」）：
         #    raid='raid' 只把 EX 排成突袭，S 段仍得是普通；要 S 突袭必须
         #    显式 s_raid=True
