@@ -532,7 +532,7 @@ API：`POST /api/skill/run`（body：`{"skill": ..., "params": {...}}`）、`GET
 |---|---|---|
 | `wakeup` | 唤醒游戏到主界面；带 `accountName`（手机尾号等切号名）时走 MAA StartUp 换号。**单账号先看界面**：已在主界面直接返回、停在别处按返回键走回来，都不重启客户端（见下方「单账号的前置界面检查」） | `stagenav.restart_app` / `maaplan.run_core` |
 | `navigate` | 从主界面导航到任意活动（老活动走曲谱、当期走区域列表、EX 也能到） | `stagenav.goto_stage_list` |
-| `fight` | 自动战斗：编队 / 借助战 / 吃理智药 / 开打，一次一组关 | `maaplan.run_core`（Copilot 参数 formation/support/sanityPotion） |
+| `fight` | 自动战斗：编队 / 借干员 / 补充低信赖干员 / 吃理智药 / 开打，一次一组关 | `maaplan.run_core`（Copilot 参数 formation/support/addTrust/sanityPotion） |
 | `skip_story` | 过剧情关（MN-ST-1 这类 ST 关）：MAA fight 单关当「点关探针」，剧情播放页出现后 `stagenav._skip_story_replay` 连续跳幕 | adb 跳幕 |
 | `signin` | 森空岛签到（单号 / 全部） | `signin.run` |
 | `weekly` | 周目编排：ST 关自动过剧情、连续战斗关合并成 fight 批次、EX 收尾；**任何一步失败立即停**并在日志写明卡在哪关 | 本文件 `_cycle_rows` + `_cycle_sort_key` |

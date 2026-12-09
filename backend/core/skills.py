@@ -1155,6 +1155,23 @@ def _pad_chain(stages, mode, log):
     return pre, added
 
 
+def _copilot_opts(params):
+    """抄作业的四个开关：``formation`` / ``support`` / ``sanityPotion`` / ``addTrust``
+
+    两种传法都要认：助手走 ``skill_fight`` 是**扁平传参**（键在顶层），直连 API
+    那边可能给 ``copilot`` 子字典。不并的话「用户明确说不要补低信赖干员」传了
+    也不生效——和 2026-11-23「说了突袭却排普通」是同一类坑。
+
+    默认值不在这里定（``maaplan._copilot_params`` 兜底为全开）：这里只负责
+    「显式传了的要能进去」。
+    """
+    cop = dict(params.get('copilot') or {})
+    for k in ('formation', 'support', 'sanityPotion', 'addTrust'):
+        if k in params and k not in cop:
+            cop[k] = params[k]
+    return cop
+
+
 def _warn_maa_res(rows, maa_dir, log):
     """挂作业集**之前**提醒：MAA 资源旧版时这几关会被整条拒收
 
@@ -1321,7 +1338,7 @@ def skill_fight(params, log, tid=None):
         raise ValueError('mode 只能是 copy / fight')
     tail = (params.get('accountName') or params.get('tail')
             or _account_name_tail(file) or '').strip()
-    cop = params.get('copilot') or {}
+    cop = _copilot_opts(params)
     # **默认走「开始唤醒 + 切号 → 导航 → 开打」全套**（2026-12-02 用户口径）：
     # 「用户指定了账号（单账号、多账号都算），也需要运行 MAA 的自动唤醒 + 切号
     # 名称，进入主页；如果用户指定不需要切号，则可以不开启自动唤醒」。
@@ -1458,6 +1475,9 @@ def skill_fight(params, log, tid=None):
             'formation': cop.get('formation', True),        # 自动编队
             'support': cop.get('support', True),            # 借助战（缺人时借）
             'sanityPotion': cop.get('sanityPotion', True),  # 理智不够吃药
+            # 补充低信赖干员：默认开（2026-12-10 用户口径，有用户要靠它刷信赖），
+            # 只有用户明确说不要才传 addTrust=false
+            'addTrust': cop.get('addTrust', True),
         },
     }, **_spec_kw(file))
     # 显式点名的档案优先于账号绑的那份
@@ -2369,7 +2389,8 @@ def skill_sweep(params, log, tid=None):
                 'maaDir': d,
                 'accountName': tail,
                 'copilot': {'formation': params.get('formation', True),
-                            'support': True, 'sanityPotion': True},
+                            'support': True, 'sanityPotion': True,
+                            'addTrust': params.get('addTrust', True)},
                 'retry': {'pool': pool, 'maxRounds': 3}}
         # 渠道 / 档案 / 模拟器 / accountFile 一次带全（clientType 由
         # _profile_kw 映射成 Bilibili 这种 MaaCore 认的写法）

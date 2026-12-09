@@ -9088,6 +9088,8 @@ def main():
                 lambda: check_ef_train(tmp))
         r.check('B97 解锁链只补基础区 / MAA 资源缺关卡要提前说',
                 lambda: check_chain_zone_and_res(tmp))
+        r.check('B98 补充低信赖干员默认勾选 / 说了不要才关',
+                lambda: check_trust_fill_default(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9883,6 +9885,66 @@ def check_chain_zone_and_res(tmp):
                                  os.path.join(tmp, 'none'),
                                  logs.append) == []
     assert logs == [], logs
+
+
+def check_trust_fill_default(tmp):
+    """B98 补充低信赖干员默认勾选（2026-12-10）
+
+    用户口径：「MAA 的自动战斗单作业和作业集合都有『补充低信赖干员』，我们
+    现在默认不选，但有用户反馈要靠它刷信赖」→ **默认勾上**，只有用户明确说
+    不要才关。钉四件事：
+
+      · ``maaplan._copilot_params`` 默认 ``add_trust=True``，显式 false 才关；
+      · 单作业模式 ``_single_params`` 与作业集共用同一份工厂，别各写一份
+        （2026-12-09 就有一份硬编码的 ``add_trust: False`` 藏在「补 Copilot」
+        分支里，改默认值时差点漏掉）；
+      · 助手的 ``skill_fight`` 是扁平传参，``skills._copilot_opts`` 要把顶层的
+        ``addTrust`` 并进 copilot 子字典，否则「说了不要」传了也不生效；
+      · 工具 schema 里得有这个开关，模型才传得出来。
+    """
+    _reset_config(tmp)
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import agent, maaplan, skills
+
+    row = {'filename': 'a.json', 'stage_name': '1-7', 'is_raid': False}
+
+    # ---- ① 默认开 / 显式关 ----
+    assert maaplan._copilot_params([row], {})['add_trust'] is True
+    assert maaplan._copilot_params([row], {'copilot': {}})['add_trust'] is True
+    assert maaplan._copilot_params(
+        [row], {'copilot': {'addTrust': False}})['add_trust'] is False
+    # 老 spec 只带 formation（run_plan 那条路）也要默认开
+    assert maaplan._copilot_params(
+        [row], {'copilot': {'formation': False}})['add_trust'] is True
+
+    # ---- ② 单作业模式同一份工厂 ----
+    single = maaplan._single_params(row, {})
+    assert single['add_trust'] is True, single
+    assert 'copilot_list' not in single, '单作业模式不该带 copilot_list'
+    assert maaplan._single_params(
+        row, {'copilot': {'addTrust': False}})['add_trust'] is False
+
+    # ---- ③ 助手扁平传参要能进去 ----
+    assert skills._copilot_opts({'stages': ['1-7']}) == {}
+    assert skills._copilot_opts({'addTrust': False})['addTrust'] is False
+    assert skills._copilot_opts(
+        {'copilot': {'addTrust': False}})['addTrust'] is False
+    # 子字典里的显式值优先，别被顶层盖掉
+    assert skills._copilot_opts(
+        {'addTrust': True, 'copilot': {'addTrust': False}})['addTrust'] is False
+
+    # ---- ④ 工具 schema 有开关 ----
+    props = {}
+    for t in agent.TOOLS:
+        f = t.get('function') or {}
+        if f.get('name') == 'skill_fight':
+            props = (f.get('parameters') or {}).get('properties') or {}
+    assert 'addTrust' in props, sorted(props)
+
+    # ---- ⑤ 源码里不许再有写死的 add_trust: False ----
+    src = io.open(os.path.join(REPO, 'backend', 'core', 'maaplan.py'),
+                  encoding='utf-8').read()
+    assert "'add_trust': False" not in src
 
 
 def check_plan_env_gate(tmp):

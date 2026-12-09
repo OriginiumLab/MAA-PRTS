@@ -359,6 +359,10 @@ TOOLS = [
                                     'copilot mall award reclamation roguelike'},
            'formation': {'type': 'boolean',
                          'description': '抄作业时是否自动编队，默认 true'},
+           'addTrust': {'type': 'boolean',
+                        'description': '抄作业时是否勾选「补充低信赖干员」'
+                                       '（用没满信赖的干员补位，顺手刷信赖）。'
+                                       '**默认 true**，只有用户明确说不要才传 false'},
            'names': {'type': 'object',
                      'description': '{账号文件名: 切号名}。官服填手机号后 4 位'
                                     '（如 5505），前 3 位 + 后 4 位也行'
@@ -549,6 +553,11 @@ TOOLS = [
                                          'true=把前置关也补进计划（补进来的只打普通）'
                                          '。用户说「S-3 点不开/没解锁，把前置一起补」'
                                          '时才传 true，别自己默认补'},
+           'addTrust': {'type': 'boolean',
+                        'description': '抄作业时是否勾选 MAA 的「补充低信赖干员」：'
+                                       '用没满信赖的干员补位，顺手刷信赖。**默认'
+                                       ' true，不用传**；只有用户明确说「不要补低'
+                                       '信赖干员 / 别刷信赖 / 只用满信赖的」才传 false'},
            'difficulty': {'type': 'string',
                           'enum': ['story', 'normal', 'hard'],
                           'description': '主线 9~14 章的作战环境：剧情体验(story) '
@@ -1507,6 +1516,9 @@ def _tool_build_run(args, session=None):
     kw = str(args.get('keyword') or '').strip()
     formation = args.get('formation')
     formation = True if formation is None else bool(formation)
+    # 补充低信赖干员：默认勾（2026-12-10 用户口径），只有用户明确说不要才关
+    add_trust = args.get('addTrust')
+    add_trust = True if add_trust is None else bool(add_trust)
     start = args.get('start')
     start = True if start is None else bool(start)
     limit = max(1, min(20, int(args.get('limitStages') or 8)))
@@ -1635,6 +1647,9 @@ def _tool_build_run(args, session=None):
     if formation and need_ops:
         lines.append('抄作业时自动编队：开')
     if need_ops:
+        lines.append('补充低信赖干员：%s' % ('开（顺手刷信赖）' if add_trust
+                                          else '关（用户要求）'))
+    if need_ops:
         # 难度写清楚：不写这一行，助手很容易按自己刚才的说法回答用户
         diff = {('突袭' if o.get('variant') == 'raid' else '普通')
                 for r in rows for o in (r['ops'] or [])}
@@ -1645,6 +1660,7 @@ def _tool_build_run(args, session=None):
     lines.append('会直接驱动 MAA 核心跑（不用手动点开始），跑完自动切下一个账号。')
 
     payload = {'rows': rows, 'tasks': tl, 'formation': formation,
+               'addTrust': add_trust,
                'fightStages': fight_stages, 'profileHint': profile_hint,
                'start': start, 'maaDir': d, 'mode': mode,
                'raidMissing': raid_missing}
@@ -1705,7 +1721,8 @@ def _start_build(payload):
             res = maaplan.run_plan(rows, {
                 'tasks': payload['tasks'],
                 'stages': payload['fightStages'],
-                'copilot': {'formation': payload['formation']},
+                'copilot': {'formation': payload['formation'],
+                            'addTrust': payload.get('addTrust', True)},
                 'maaDir': d,
             }, tid)
             tasks.finish(tid, result=res)
