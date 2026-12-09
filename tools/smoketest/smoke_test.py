@@ -9086,6 +9086,8 @@ def main():
                 lambda: check_ef_art(tmp))
         r.check('B96 终末地练度：整账号一次拉 / 字段精简 / 竖图保比例',
                 lambda: check_ef_train(tmp))
+        r.check('B97 解锁链只补基础区 / MAA 资源缺关卡要说清楚',
+                lambda: check_chain_zone_and_res(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9789,6 +9791,77 @@ def check_ef_train(tmp):
     assert '&box=0' in js, '前端没告诉代理立绘要保比例'
     css = open(os.path.join(REPO, 'frontend', 'style.css'), encoding='utf-8').read()
     assert '.eft-card' in css and '.eft-detail' in css and '.eft-grid[hidden]' in css
+
+
+def check_chain_zone_and_res(tmp):
+    """B97 解锁链只补基础区 / MAA 资源缺关卡要说清楚（2026-12-09）
+
+    用户报：「让它打 ex 关卡，他死都要加上 TR-1，然后打完 TR-1 就直接切号」。
+    分两条钉住：
+
+      · ``skills._pad_chain`` 只对**基础区**（珍珠链）补 DS-TR-1。EX / S 关在
+        活动主页另一个分区，TR-1 通没通跟它们无关；点名全是 EX/S 时一关都不
+        补（2026-12-09 之前无条件补，白烧理智还多切一次分区），判断和分段导航
+        共用 ``maaplan.zone_of``，不许自己再抄一套口径；
+      · ``maaplan._unknown_stages`` 要能认出「MaaCore 的 resource 里没有这关」
+        （``Arknights-Tile-Pos/overview.json``）。2026-12-09 的 DS-EX-1~8 全被
+        拒收就是 MAA 资源停在 12-02、EX 关 16:00 才开，当时只报一句
+        EngineError，整号判失败——看着就是「打完 TR-1 就切号」。
+    """
+    _reset_config(tmp)
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import maaplan, skills
+
+    # ---- ① 补链只看分区 ----
+    assert maaplan.zone_of('DS-EX-1') == 'ex', maaplan.zone_of('DS-EX-1')
+    assert maaplan.zone_of('DS-S-1') == 's', maaplan.zone_of('DS-S-1')
+    assert maaplan.zone_of('DS-1') == 'base', maaplan.zone_of('DS-1')
+    assert skills._pad_chain(['DS-EX-1', 'DS-EX-2'], 'copy',
+                             lambda *_: None) == ('DS', [])
+    assert skills._pad_chain(['DS-S-1'], 'copy', lambda *_: None) == ('DS', [])
+    st = ['DS-1']
+    assert skills._pad_chain(st, 'copy', lambda *_: None) == ('DS', ['DS-TR-1'])
+    assert st == ['DS-TR-1', 'DS-1'], st
+    assert skills._pad_chain(['DS-TR-1', 'DS-EX-1'], 'copy',
+                             lambda *_: None)[1] == []
+    assert skills._pad_chain(['OS-S-1'], 'copy', lambda *_: None) == ('', [])
+
+    # ---- ② MAA 资源认哪些关（读不到不拦 / 旧版要认出来） ----
+    d = os.path.join(tmp, 'maa')
+    ov = os.path.join(d, 'resource', 'Arknights-Tile-Pos', 'overview.json')
+    os.makedirs(os.path.dirname(ov), exist_ok=True)
+
+    def _dump(ids):
+        with io.open(ov, 'w', encoding='utf-8', newline='') as f:
+            json.dump({('%s-x' % i): {'stageId': i, 'code': i.upper()}
+                       for i in ids}, f, ensure_ascii=False)
+        maaplan._RES_IDS.clear()
+
+    assert maaplan._unknown_stages([{'stage_name': 'DS-1'}],
+                                   os.path.join(tmp, 'none')) == []
+    _dump({'act56side_01', 'act56side_tr01'})
+    assert maaplan._unknown_stages(
+        [{'stage_name': 'DS-EX-1'}, {'stage_name': 'DS-1'}], d) == ['DS-EX-1']
+    _dump({'act56side_01', 'act56side_tr01', 'act56side_ex01'})
+    assert maaplan._unknown_stages([{'stage_name': 'DS-EX-1'}], d) == []
+
+    # ---- ③ 资源缺关卡时 _run_tail 要说明白，别只丢 EngineError ----
+    _dump({'act56side_01', 'act56side_tr01'})
+
+    class E:
+        chains = []
+
+        def append(self, _t, _p):
+            raise RuntimeError('MaaCore 不接受这个任务：Copilot {...}')
+
+    spec = {'maaDir': d, 'accountFile': 'a.json',
+            'copilotList': [{'filename': 'a.json', 'stage_name': 'DS-EX-1'}]}
+    logs = []
+    ok = maaplan._run_tail(E(), [('Copilot', {'copilot_list': []})], spec, {},
+                           logs.append, None, d, time.time() + 600,
+                           can_reuse_nav=True)
+    assert ok is False, '资源缺关卡被当成跑完了'
+    assert any('MAA 资源里没有 DS-EX-1' in x for x in logs), logs
 
 
 def check_plan_env_gate(tmp):

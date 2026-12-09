@@ -1119,6 +1119,12 @@ def _pad_chain(stages, mode, log):
     用户说「挂 DS-1 到 8」时不会提 TR-1，所以这里替他补上，并在日志里说明为
     什么多了一关。已有就不重复补；``mode='fight'``（纯刷理智，没有作业集）
     和 OS 那种只把 S 关浮在图上、其余关照常在列表里的活动都不补。
+
+    **只在点名的关里有基础区（珍珠链）的关时才补**（2026-12-09 用户报「让它
+    打 EX 关卡，他死都要加上 TR-1，打完 TR-1 就去切号了」）：TR-1 解锁的是
+    基础区那串珍珠，EX / S 在活动主页另一个分区，通没通 TR-1 跟它们没关系。
+    之前无条件补，用户只点 EX-1~8 也会先排一条 TR-1，白烧 9 理智、还多切一次
+    分区；TR-1 打完那一段结束，看着就像「打完 TR-1 就切号」。
     """
     if mode != 'copy' or not stages:
         return '', []
@@ -1127,6 +1133,12 @@ def _pad_chain(stages, mode, log):
     pre = eventnav.prefix_of(str(stages[0]))
     if not _sc.handoff_of(pre):
         return '', []
+    zones = [maaplan.zone_of(str(s)) for s in stages]
+    if zones and 'base' not in zones:
+        log('%s 点名的关全在 %s 分区，不在珍珠链上：不补解锁链（%s 只解锁'
+            '基础区）' % (pre, '/'.join(sorted(set(zones))),
+                         '、'.join('%s-%s' % (pre, k) for k in _sc.chain_of(pre))))
+        return pre, []
     have = {str(x).upper() for x in stages}
     added = []
     for key in _sc.chain_of(pre):
@@ -1536,8 +1548,12 @@ def skill_fight(params, log, tid=None):
         log('整图活动：整包交给 MAA 的作业集（多作业模式：%s）'
             % '、'.join(str(x.get('stage_name')) for x in
                         (spec.get('copilotList') or [])))
-        log('提醒：DS-ST-1 还没过的话，MAA 会自己在剧情上点过去，开头可能停'
-            '一分钟左右，别急着停任务')
+        # 只补了基础区解锁链的作业集才谈得上「ST-1 没过」（2026-12-09）：
+        # 打 EX / S 分区时 _pad_chain 根本不补，这时再提示「开头可能停一分钟」
+        # 只会让人以为程序又在往基础区跑。
+        if chain_added:
+            log('提醒：DS-ST-1 还没过的话，MAA 会自己在剧情上点过去，开头可能停'
+                '一分钟左右，别急着停任务')
         r = maaplan.run_core(spec, tid=tid,
                              timeout=params.get('timeout') or 2 * 60 * 60)
     elif use_scatter:
