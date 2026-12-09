@@ -4394,10 +4394,29 @@ def check_event_nav(tmp):
               + list(ent['tools'].values())):
         p = eventnav._tpl_path(s['tpl'])
         assert p and os.path.isfile(p), s
-    assert set(ent['zones']) == {'base'}, ent['zones']
+    assert set(ent['zones']) == {'base', 'ex'}, ent['zones']
     assert set(ent['tools']) == {'shop', 'reward'}, ent['tools']
     for k, v in ent['zones'].items():
         assert len(v['tap']) == 2 and len(v['roi']) == 4, (k, v)
+    # 2026-12-09 16:00 EX 关开放后，活动主页右下多出第四个入口「嬉闹惊梦」
+    # （模板 178×168，同一帧前三个入口仍是 1 分，所以只补这一档）
+    assert ent['zones']['ex']['tpl'] == 'DS_ex.png', ent['zones']['ex']
+    assert ent['zones']['ex']['label'] == '嬉闹惊梦', ent['zones']['ex']
+
+    # ③b 标定自检：roi（1280 口径左上角 + 宽高）的中心必须和兜底 tap 对得上，
+    #    且 roi 尺寸 ≈ 模板尺寸 / 1.5。换模板忘改 roi 就会「点得到但认不到」，
+    #    2026-12-09 终端页横幅换版（小字条 → 白卡片 + 进度条）就是这么踩的：
+    #    模板与坐标同时失效，导航卡在「找不到活动提示条」。
+    from PIL import Image as _Image
+    for _name, _spec in ([('entry', ent['entry'])] + list(ent['zones'].items())
+                         + list(ent['tools'].items())):
+        _cx = _spec['roi'][0] + _spec['roi'][2] / 2.0
+        _cy = _spec['roi'][1] + _spec['roi'][3] / 2.0
+        assert abs(_cx - _spec['tap'][0]) <= 6 and abs(_cy - _spec['tap'][1]) <= 6, \
+            ('roi 与 tap 对不上', _name, _spec)
+        _iw, _ih = _Image.open(eventnav._tpl_path(_spec['tpl'])).size
+        assert abs(_spec['roi'][2] * 1.5 - _iw) <= 4, ('roi 宽与模板不符', _name, _spec, _iw)
+        assert abs(_spec['roi'][3] * 1.5 - _ih) <= 4, ('roi 高与模板不符', _name, _spec, _ih)
     # 活动结束后 OS 只留商店/奖励：分区关掉，入口改成点终端页那张卡片，
     # 并且用商店节点当「已经在地图上」的锚（省掉回主界面那一路）
     os_ev = eventnav.ENTRIES['OS']
@@ -6589,13 +6608,13 @@ def check_nav_from_stage_list(tmp):
     from core import eventnav, stagenav
 
     # ---- ① 活动提示条：定点比对准，整块挪走就不认 ----
-    # 2026-12-02 起当期活动是 DS，横幅模板 450×44，roi 左上角 1280 口径 (100,536)
-    # → 1920 口径 (150,804)
+    # 2026-12-09 起终端页横幅换版：白色卡片「"嬉闹惊梦"内关卡已开放」，
+    # 模板 510×110，roi 左上角 1280 口径 (97,492) → 1920 口径 (145,738)
     ok, sc, ex, ey = eventnav._entry_here(
-        _fake_screen(tmp, [(150, 804, 'DS_entry.png')]),
+        _fake_screen(tmp, [(145, 738, 'DS_entry.png')]),
         eventnav.ENTRIES['DS']['entry'])
     assert ok and sc < 3, (ok, sc)
-    assert abs(ex - 375) <= 3 and abs(ey - 826) <= 3, (ex, ey)
+    assert abs(ex - 400) <= 3 and abs(ey - 793) <= 3, (ex, ey)
 
     ok, sc, _, _ = eventnav._entry_here(
         _fake_screen(tmp, [(700, 300, 'DS_entry.png')]),
@@ -6604,7 +6623,7 @@ def check_nav_from_stage_list(tmp):
 
     # 别的页面（活动主页）拿同一片区域去比，分数要高得多
     ok2, sc2, _, _ = eventnav._entry_here(
-        _fake_screen(tmp, [(150, 804, 'DS_zone.png')]),
+        _fake_screen(tmp, [(145, 738, 'DS_zone.png')]),
         eventnav.ENTRIES['DS']['entry'])
     assert not ok2 and sc2 > eventnav._ENTRY_MAX, (ok2, sc2, sc)
 
@@ -6648,7 +6667,7 @@ def check_nav_from_stage_list(tmp):
         stagenav.at_home, eventnav._to_home = old_at_home, old_to_home
 
     # 在主界面系上：点一次终端大卡就到位（提示条一开始就可见时一次都不点）
-    home = _fake_screen(tmp, [(150, 804, 'DS_entry.png')])
+    home = _fake_screen(tmp, [(145, 738, 'DS_entry.png')])
     del taps[:]
     stagenav.at_home = lambda t: True
     try:
