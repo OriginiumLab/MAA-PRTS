@@ -532,12 +532,12 @@ API：`POST /api/skill/run`（body：`{"skill": ..., "params": {...}}`）、`GET
 |---|---|---|
 | `wakeup` | 唤醒游戏到主界面；带 `accountName`（手机尾号等切号名）时走 MAA StartUp 换号。**单账号先看界面**：已在主界面直接返回、停在别处按返回键走回来，都不重启客户端（见下方「单账号的前置界面检查」） | `stagenav.restart_app` / `maaplan.run_core` |
 | `navigate` | 从主界面导航到任意活动（老活动走曲谱、当期走区域列表、EX 也能到） | `stagenav.goto_stage_list` |
-| `fight` | 自动战斗：编队 / 借助战 / 吃理智药 / 开打，一次一组关 | `maaplan.run_core`（Copilot 参数 formation/support/sanityPotion） |
+| `fight` | 自动战斗：编队 / 借干员 / 补充低信赖干员 / 吃理智药 / 开打，一次一组关 | `maaplan.run_core`（Copilot 参数 formation/support/addTrust/sanityPotion） |
 | `skip_story` | 过剧情关（MN-ST-1 这类 ST 关）：MAA fight 单关当「点关探针」，剧情播放页出现后 `stagenav._skip_story_replay` 连续跳幕 | adb 跳幕 |
 | `signin` | 森空岛签到（单号 / 全部） | `signin.run` |
 | `weekly` | 周目编排：ST 关自动过剧情、连续战斗关合并成 fight 批次、EX 收尾；**任何一步失败立即停**并在日志写明卡在哪关 | 本文件 `_cycle_rows` + `_cycle_sort_key` |
 | `train` | 培养干员：精英化 / 技能基础等级 / 专精，可一次排多个；材料不足**暂停**并落盘剩下的计划 | `maaplan.run_core` 的 `OperProgress` 任务 |
-| `sweep` | 扫图：普通 → EX 普通 → EX 突袭 → S 关，段间自动重新导航 | 本文件 `_sweep_segments` |
+| `sweep` | 扫图：普通 → EX（每关普通+突袭连着打）→ S 关，段间自动重新导航 | 本文件 `_sweep_segments` |
 | `tool` | MAA 牛杂小工具（小游戏 / 活动商店 / 绿票商店 / 黄票商店） | `maatools` + `eventnav.run_tool`；常驻商店走 `stagenav.reach_home` |
 | `claim` | 领活动奖励：进奖励页点「一键领取」（纯 adb，不连 MaaCore） | `eventnav.claim_reward` |
 
@@ -854,13 +854,33 @@ EX-1 之后又往后补了一关凑数，白烧一整轮理智。预检会把前
 
 **③ 分段扫图（`skill_sweep`）**
 
-- `_sweep_segments` 把活动拆成「普通关 / EX 普通 / EX 突袭 / S 关」。老活动
-  没有 S 关就只有三段；`tiers` 可以只挑一段，`raid` 控制 EX（both/raid/normal）。
+- `_sweep_segments` 把活动拆成「普通关 / EX / S 关」。老活动没有 S 关就只有
+  两段；`tiers` 可以只挑一段，`raid` 控制 EX 与 S（both/raid/normal）。
+- **S 段默认也打突袭**（2026-12-10 用户口径，覆盖 2026-11-23 的「S 突袭没奖励」）：
+  新活动的 EX / S 突袭必打，首通奖励都在突袭那档。`s_raid` 默认 `True`，
+  只有用户明说「S 不要突袭」才传 `sRaid=false`；`raid='normal'` 时 S 段也跟着
+  只普通。段名分别是 `S 关·普通+突袭` / `S 关·突袭` / `S 关`。
+- **复刻活动：去年打过只补最后一关 EX 的突袭**（2026-12-10）：`reprint_done=True`
+  （`skill_sweep` 的 `reprintDone`）且导航条目 `eventnav.ENTRIES[...]['reprint']`
+  为真时，直接返回一段 `OS-EX-8·突袭`，普通关 / 其它 EX 关 / S 关都不排——
+  去年打过的话首通奖励只剩最后一关 EX 的突袭。不是复刻活动时忽略这个参数并
+  打一行日志（照新活动全套）。判断活动是不是复刻只认导航条目的 `reprint`，
+  别在 `_sweep_segments` 里另抄一份。
+- **EX 的普通与突袭不拆段**（2026-12-10 用户口径）：`raid='both'` 时是一段
+  `EX 关·普通+突袭`、`variant='both'`，段内按关卡交错——EX-1 普 → EX-1 突 →
+  EX-2 普 …。两档的作业阵容往往一模一样，先全普通再全突袭等于把同一套编队
+  来回重做一遍；交错由 `_select_ops` 的 `both` 分支保证（每关 `_add` 普通
+  紧接 `_add` 突袭）。**别在 `_sweep_segments` 里把 codes 展开成重复项**：
+  段里每关只出现一次，展开是 `_select_ops` 的事。
+- `_select_ops` 的 `raid='auto'`（`skill_fight` 没传难度）在活动 **EX / S 关**
+  上按 `both` 排（2026-12-10：突袭必打），其余关卡仍只排普通；用户明说
+  「普通」（`raid='normal'`）时一律只普通，不许升级。
 - 每段开始前用 `skill_navigate` **重新导航**：EX 和 S 是活动地图里不同的
   分区，MAA 的 Copilot 只认当前分区上的关卡名（见 `_run_fight_batch` 的注释）。
   2026-11-22 起 `run_core` 自己也会按分区切段（见 ②a），这条只剩「sweep 想
   按 tiers 分组算作业」的意义。
-- 段内 `_select_ops(strict=True)`：普通段不拿突袭作业顶，反之亦然。
+- 段内 `_select_ops(strict=True)`：普通段不拿突袭作业顶，反之亦然；
+  `variant='both'` 的段每关要两档（没有突袭作业的关只排普通，日志会点名）。
 - 每段一次 `run_core`（带 retry 池），段与段之间靠导航衔接。
 
 ## 多 MAA / 多模拟器 + 一条龙（`plan_groups` / `run_batch`，2026-11-22）

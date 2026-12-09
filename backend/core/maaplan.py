@@ -637,6 +637,11 @@ def _copilot_params(rows, spec):
     用户在 MAA「自动战斗」页常勾的三项默认都开：
     formation 自动编队 / support_unit_usage 借干员（1=仅缺人时）/
     use_sanity_potion 理智不够时吃药。
+
+    ``add_trust``（补充低信赖干员）也是默认开（2026-12-10 用户口径：有用户反馈
+    要靠它刷信赖，所以默认勾上）。只有用户**明确说不要**时才传
+    ``copilot.addTrust=False`` 关掉——这个开关会让 MAA 优先拿没满信赖的干员补位，
+    逆着来会影响作业稳定性，用户特意要求关的时候别自作主张再开。
     """
     form = spec.get('copilot') or {}
     try:
@@ -645,7 +650,7 @@ def _copilot_params(rows, spec):
         support = 1
     return {'copilot_list': rows,
             'formation': bool(form.get('formation', True)),
-            'add_trust': False,
+            'add_trust': bool(form.get('addTrust', True)),
             'ignore_requirements': False,
             'support_unit_usage': support if support in (0, 1, 2) else 1,
             'use_sanity_potion': bool(form.get('sanityPotion', True)),
@@ -1094,19 +1099,9 @@ def run_core(spec, tid=None, timeout=None):
         # 就收工，导航到位了也没人开打（2026-11-17 中午实测）。
         if first and not any(t == 'Copilot' for t, _ in seq):
             log('[补] 任务队列没勾「抄作业」，按作业列表自动补上')
-            form = spec.get('copilot') or {}
-            try:
-                support = int(form.get('support', 1))
-            except (TypeError, ValueError):
-                support = 1
-            seq.append(('Copilot', {
-                'copilot_list': cp_rows,
-                'formation': bool(form.get('formation', True)),
-                'add_trust': False,
-                'ignore_requirements': False,
-                'support_unit_usage': support if support in (0, 1, 2) else 1,
-                'use_sanity_potion': bool(form.get('sanityPotion', True)),
-                'formation_index': 1}))
+            # 参数走同一个工厂，别在这儿再抄一遍：2026-12-10 改「补充低信赖
+            # 干员」默认开时，这里第二份硬编码的 add_trust=False 差点漏掉。
+            seq.append(('Copilot', _copilot_params(cp_rows, spec)))
 
         # 整轮的时间预算（分段抄作业、换作业重挂都用它算「还剩多少时间」）
         total = timeout or (60 * 60 * 8)

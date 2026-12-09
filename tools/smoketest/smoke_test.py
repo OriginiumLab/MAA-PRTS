@@ -3969,9 +3969,10 @@ def check_raid_order(tmp):
     「普通 → 突袭」两条，用户看到的就是白打一次普通。
 
     这里钉六件事：
-    ① 默认 raid='auto'：**只排普通**（2026-11-23 改，原先是只排突袭——
-       用户说「挂 1 到 5 普通」却被排成突袭，第二关缺干员卡死 20 分钟）；
-       显式 raid='raid' 才只排突袭；
+    ① 默认 raid='auto'：**活动 EX / S 关排普通+突袭**（2026-12-10 用户口径：
+       这两档突袭必打，首通奖励都在突袭那档），其它关卡只排普通；显式
+       raid='normal' 才是只普通（2026-11-23：说「挂 1 到 5 普通」却不许排突袭）；
+       raid='raid' 只排突袭；
     ② raid='both'：普通 → 突袭两条，顺序不能反；
     ③ raid=False / 'normal'：只排普通；
     ④ stages 支持 @raid / @both / @normal 逐关覆盖（agent 承诺的
@@ -4016,8 +4017,14 @@ def check_raid_order(tmp):
         rows, _retry, _miss = skills._prepare_ops(['SV-EX-1', 'SV-EX-2'], '',
                                                   logs.append)
         seq = [(r['stage_name'], r['is_raid']) for r in rows]
-        # ① 默认只打普通：没明说难度就不许替用户升级到突袭
-        assert seq == [('SV-EX-1', False), ('SV-EX-2', False)], seq
+        # ① 2026-12-10 用户口径：活动 EX / S 关没明说难度就「普通+突袭」都打
+        #    （这两档突袭必打，首通奖励都在突袭那档）；显式 'normal' 才是只普通
+        assert seq == [('SV-EX-1', False), ('SV-EX-1', True),
+                       ('SV-EX-2', False), ('SV-EX-2', True)], seq
+
+        # ①a 普通关（不是 EX / S）默认仍只排普通，不许替他升级
+        rows_pl, _, _mpl = skills._prepare_ops(['1-7'], '', logs.append)
+        assert [(r['stage_name'], r['is_raid']) for r in rows_pl]             == [('1-7', False)]
 
         # ①b 显式 raid='raid' 才只排突袭
         rows_r, _, _m = skills._prepare_ops(['SV-EX-1'], '', logs.append,
@@ -4066,7 +4073,8 @@ def check_raid_order(tmp):
         copilot.search = fake_search_mixed
         rows_skip, _, _ms = skills._prepare_ops(['SV-EX-1', 'XX-1'], '',
                                                 logs_skip.append)
-        assert [r['stage_name'] for r in rows_skip] == ['SV-EX-1'], rows_skip
+        assert [(r['stage_name'], r['is_raid']) for r in rows_skip] == [
+            ('SV-EX-1', False), ('SV-EX-1', True)], rows_skip
         assert any('跳过 XX-1' in x for x in logs_skip), logs_skip
         copilot.search = fake_search
 
@@ -4188,7 +4196,9 @@ def check_battle_retry(tmp):
     ② 作业翻车时日志明确「✘ X 翻车：原因」，能看出是哪一关
     ③ 失败后换下一份作业，**从卡住的那关往后重挂**（前面的关不重打）
     ④ skill_sweep 的分段顺序：普通关 → EX 普通 → EX 突袭 → S 关
-    ⑤ S 段只打普通（突袭没奖励），要突袭得显式 s_raid=True
+    ⑤ S 段默认也打突袭（2026-12-10 新口径：S 突袭必打），只有
+       s_raid=False 才只普通
+    ⑥ 复刻活动去年打过 → 只补最后一关 EX 的突袭
     """
     _reset_config(tmp)
     from core import copilot, maaplan, resources, skills
@@ -4313,7 +4323,12 @@ def check_battle_retry(tmp):
         copilot.fetch_prepared, skills._default_maa_dir = old
         maaplan._leave_result = old_leave
 
-    # ④ 分段扫图：普通 → EX 普通 → EX 突袭 → S
+    # ④ 分段扫图：普通 → EX（每关普通+突袭连着）→ S（普通+突袭）
+    # 2026-12-10 用户口径（覆盖 2026-11-23 的旧口径）：
+    #   ① EX 段不再拆「先 8 关普通、再 8 关突袭」，合成一段、段内按关卡交错
+    #      （EX-1 普 → EX-1 突 → EX-2 普…）：两档阵容常常一样，省一轮重新编队；
+    #   ② 新活动的 EX / S 突袭**必打**（首通奖励都在突袭那档），S 段默认也
+    #      排普通+突袭，只有用户明说「S 不要突袭」才 s_raid=False。
     old_res = resources.resolve
     resources.resolve = lambda kw: {
         'mode': 'activity', 'title': '测试活动', 'stages': [
@@ -4324,25 +4339,53 @@ def check_battle_retry(tmp):
             {'code': 'SV-ST-1', 'story': True, 'stageId': 'act55side_st01'}]}
     try:
         segs, title = skills._sweep_segments('SV', lambda *_: None)
-        assert [s['name'] for s in segs] == ['普通关', 'EX 关·普通',
-                                            'EX 关·突袭', 'S 关'], segs
-        assert [s['variant'] for s in segs] == ['normal', 'normal', 'raid',
-                                                'normal'], segs
+        assert [s['name'] for s in segs] == ['普通关', 'EX 关·普通+突袭',
+                                            'S 关·普通+突袭'], segs
+        assert [s['variant'] for s in segs] == ['normal', 'both', 'both'], segs
         assert all('ST-' not in c for s in segs for c in s['codes']), segs
+        # 交错靠 _select_ops 的 both 分支（每关 _add 普通 → _add 突袭），
+        # 段里的 codes 仍然每关只出现一次，别自己展开成重复项
+        exseg = next(s for s in segs if s['name'].startswith('EX 关'))
+        assert exseg['codes'] == ['SV-EX-1'], exseg
+        sseg = next(s for s in segs if s['name'].startswith('S 关'))
+        assert sseg['codes'] == ['SV-S-1'], sseg
         segs2, _ = skills._sweep_segments('SV', lambda *_: None, raid='normal')
-        assert [s['name'] for s in segs2] == ['普通关', 'EX 关', 'S 关'], segs2
+        assert [(s['name'], s['variant']) for s in segs2] == [
+            ('普通关', 'normal'), ('EX 关', 'normal'),
+            ('S 关', 'normal')], segs2
         segs3, _ = skills._sweep_segments('SV', lambda *_: None, tiers=['ex'])
-        assert [s['name'] for s in segs3] == ['EX 关·普通', 'EX 关·突袭'], segs3
-        # ⑤ S 关突袭没奖励（用户 2026-11-23「太变态了，刷那个没有奖励」）：
-        #    raid='raid' 只把 EX 排成突袭，S 段仍得是普通；要 S 突袭必须
-        #    显式 s_raid=True
+        assert [s['name'] for s in segs3] == ['EX 关·普通+突袭'], segs3
+        # ⑤ S 段默认打突袭（2026-12-10）；明确说不要才关；只突袭时 S 也突袭
         segs4, _ = skills._sweep_segments('SV', lambda *_: None, raid='raid')
         assert [(s['name'], s['variant']) for s in segs4] == [
             ('普通关', 'normal'), ('EX 关·突袭', 'raid'),
-            ('S 关', 'normal')], segs4
-        segs5, _ = skills._sweep_segments('SV', lambda *_: None, raid='raid',
-                                          s_raid=True)
-        assert [s['variant'] for s in segs5] == ['normal', 'raid', 'raid'], segs5
+            ('S 关·突袭', 'raid')], segs4
+        segs5, _ = skills._sweep_segments('SV', lambda *_: None, s_raid=False)
+        assert [s['variant'] for s in segs5] == ['normal', 'both', 'normal'], segs5
+
+        # ⑥ 复刻活动：去年打过 → 只补最后一关 EX 的突袭（OS 是复刻）
+        resources.resolve = lambda kw: {
+            'mode': 'activity', 'title': '雪山降临1101', 'stages': [
+                {'code': 'OS-1', 'story': False},
+                {'code': 'OS-EX-2', 'story': False},
+                {'code': 'OS-EX-8', 'story': False},
+                {'code': 'OS-S-1', 'story': False}]}
+        segs6, _ = skills._sweep_segments('OS', lambda *_: None,
+                                          reprint_done=True)
+        assert [(s['name'], s['variant'], s['codes']) for s in segs6] == [
+            ('OS-EX-8·突袭', 'raid', ['OS-EX-8'])], segs6
+        # 去年没打过 = 新活动口径：EX / S 都普通+突袭
+        segs6b, _ = skills._sweep_segments('OS', lambda *_: None)
+        assert [s['variant'] for s in segs6b] == ['normal', 'both', 'both'], segs6b
+        # 不是复刻（DS 没标 reprint）：「去年打过」不生效，仍按全套排
+        resources.resolve = lambda kw: {
+            'mode': 'activity', 'title': '星星不愿入睡', 'stages': [
+                {'code': 'DS-1', 'story': False},
+                {'code': 'DS-EX-8', 'story': False},
+                {'code': 'DS-S-1', 'story': False}]}
+        segs7, _ = skills._sweep_segments('DS', lambda *_: None,
+                                          reprint_done=True)
+        assert [s['variant'] for s in segs7] == ['normal', 'both', 'both'], segs7
     finally:
         resources.resolve = old_res
 
@@ -4601,6 +4644,12 @@ def check_stage_infer(tmp):
         picks, _ = skills._select_ops(['TL-S-3'], '', logs.append, raid='auto',
                                       wants={'TL-S-3': 'both'})
         assert [p['variant'] for p in picks] == ['normal', 'raid'], picks
+        # 2026-12-10 用户口径：没明说难度时活动 EX / S 关默认排普通+突袭
+        # （这两档突袭必打），用户明说「普通」才只排普通
+        picks, _ = skills._select_ops(['TL-S-3'], '', logs.append, raid='auto')
+        assert [p['variant'] for p in picks] == ['normal', 'raid'], picks
+        picks, _ = skills._select_ops(['TL-S-3'], '', logs.append, raid='normal')
+        assert [p['variant'] for p in picks] == ['normal'], picks
 
         # 这关压根没有突袭作业时才退回普通
         cp.search = lambda code, snap=None, **kw: {
@@ -9088,6 +9137,8 @@ def main():
                 lambda: check_ef_train(tmp))
         r.check('B97 解锁链只补基础区 / MAA 资源缺关卡要提前说',
                 lambda: check_chain_zone_and_res(tmp))
+        r.check('B98 补充低信赖干员默认勾选 / 说了不要才关',
+                lambda: check_trust_fill_default(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9883,6 +9934,66 @@ def check_chain_zone_and_res(tmp):
                                  os.path.join(tmp, 'none'),
                                  logs.append) == []
     assert logs == [], logs
+
+
+def check_trust_fill_default(tmp):
+    """B98 补充低信赖干员默认勾选（2026-12-10）
+
+    用户口径：「MAA 的自动战斗单作业和作业集合都有『补充低信赖干员』，我们
+    现在默认不选，但有用户反馈要靠它刷信赖」→ **默认勾上**，只有用户明确说
+    不要才关。钉四件事：
+
+      · ``maaplan._copilot_params`` 默认 ``add_trust=True``，显式 false 才关；
+      · 单作业模式 ``_single_params`` 与作业集共用同一份工厂，别各写一份
+        （2026-12-09 就有一份硬编码的 ``add_trust: False`` 藏在「补 Copilot」
+        分支里，改默认值时差点漏掉）；
+      · 助手的 ``skill_fight`` 是扁平传参，``skills._copilot_opts`` 要把顶层的
+        ``addTrust`` 并进 copilot 子字典，否则「说了不要」传了也不生效；
+      · 工具 schema 里得有这个开关，模型才传得出来。
+    """
+    _reset_config(tmp)
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import agent, maaplan, skills
+
+    row = {'filename': 'a.json', 'stage_name': '1-7', 'is_raid': False}
+
+    # ---- ① 默认开 / 显式关 ----
+    assert maaplan._copilot_params([row], {})['add_trust'] is True
+    assert maaplan._copilot_params([row], {'copilot': {}})['add_trust'] is True
+    assert maaplan._copilot_params(
+        [row], {'copilot': {'addTrust': False}})['add_trust'] is False
+    # 老 spec 只带 formation（run_plan 那条路）也要默认开
+    assert maaplan._copilot_params(
+        [row], {'copilot': {'formation': False}})['add_trust'] is True
+
+    # ---- ② 单作业模式同一份工厂 ----
+    single = maaplan._single_params(row, {})
+    assert single['add_trust'] is True, single
+    assert 'copilot_list' not in single, '单作业模式不该带 copilot_list'
+    assert maaplan._single_params(
+        row, {'copilot': {'addTrust': False}})['add_trust'] is False
+
+    # ---- ③ 助手扁平传参要能进去 ----
+    assert skills._copilot_opts({'stages': ['1-7']}) == {}
+    assert skills._copilot_opts({'addTrust': False})['addTrust'] is False
+    assert skills._copilot_opts(
+        {'copilot': {'addTrust': False}})['addTrust'] is False
+    # 子字典里的显式值优先，别被顶层盖掉
+    assert skills._copilot_opts(
+        {'addTrust': True, 'copilot': {'addTrust': False}})['addTrust'] is False
+
+    # ---- ④ 工具 schema 有开关 ----
+    props = {}
+    for t in agent.TOOLS:
+        f = t.get('function') or {}
+        if f.get('name') == 'skill_fight':
+            props = (f.get('parameters') or {}).get('properties') or {}
+    assert 'addTrust' in props, sorted(props)
+
+    # ---- ⑤ 源码里不许再有写死的 add_trust: False ----
+    src = io.open(os.path.join(REPO, 'backend', 'core', 'maaplan.py'),
+                  encoding='utf-8').read()
+    assert "'add_trust': False" not in src
 
 
 def check_plan_env_gate(tmp):

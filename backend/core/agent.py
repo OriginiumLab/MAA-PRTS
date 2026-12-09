@@ -359,6 +359,10 @@ TOOLS = [
                                     'copilot mall award reclamation roguelike'},
            'formation': {'type': 'boolean',
                          'description': '抄作业时是否自动编队，默认 true'},
+           'addTrust': {'type': 'boolean',
+                        'description': '抄作业时是否勾选「补充低信赖干员」'
+                                       '（用没满信赖的干员补位，顺手刷信赖）。'
+                                       '**默认 true**，只有用户明确说不要才传 false'},
            'names': {'type': 'object',
                      'description': '{账号文件名: 切号名}。官服填手机号后 4 位'
                                     '（如 5505），前 3 位 + 后 4 位也行'
@@ -368,7 +372,9 @@ TOOLS = [
            'raid': {'type': 'string', 'enum': ['normal', 'raid', 'both'],
                     'description': '抄作业的难度，**照用户原话传**：说「突袭」→ '
                                    '必须显式传 raid；说「普通」→ normal；说'
-                                   '「都要」→ both。**省略 = 只打普通**。'
+                                   '「都要」→ both。**省略 = 活动 EX / S 关排'
+                                   '普通+突袭（2026-12-10 起这两档突袭必打），'
+                                   '其它关卡只打普通**。'
                                    '要突袭却漏了这个参数，排下去的就是普通'
                                    '（2026-11-23 用户报过这个）'},
            'profile': {'type': 'string',
@@ -549,6 +555,11 @@ TOOLS = [
                                          'true=把前置关也补进计划（补进来的只打普通）'
                                          '。用户说「S-3 点不开/没解锁，把前置一起补」'
                                          '时才传 true，别自己默认补'},
+           'addTrust': {'type': 'boolean',
+                        'description': '抄作业时是否勾选 MAA 的「补充低信赖干员」：'
+                                       '用没满信赖的干员补位，顺手刷信赖。**默认'
+                                       ' true，不用传**；只有用户明确说「不要补低'
+                                       '信赖干员 / 别刷信赖 / 只用满信赖的」才传 false'},
            'difficulty': {'type': 'string',
                           'enum': ['story', 'normal', 'hard'],
                           'description': '主线 9~14 章的作战环境：剧情体验(story) '
@@ -563,11 +574,12 @@ TOOLS = [
                     'description': '难度档位，**照用户原话传**：'
                                    '用户说「突袭/突袭模式」→ 必须显式传 raid；'
                                    '说「普通」→ normal；说「普通和突袭都打」'
-                                   '→ both。**省略 = 只打普通**（不是突袭，'
-                                   '也不是自动）。**绝不许因为「EX 关」「复刻'
-                                   '活动」「一般都要打突袭」之类理由替用户升级'
-                                   '或降级**——2026-11-23 用户投诉过一次说普通'
-                                   '排成突袭、一次说突袭结果排成普通。'
+                                   '→ both。**省略 = 活动 EX / S 关排普通+突袭'
+                                   '（2026-12-10 起这两档突袭必打），其它关只打'
+                                   '普通**。**绝不许因为「一般都要打突袭」之类'
+                                   '理由替用户把明说的普通升级成突袭**——'
+                                   '2026-11-23 用户投诉过一次说普通排成突袭、'
+                                   '一次说突袭结果排成普通。'
                                    '主线磨难/险地不是突袭，不受影响'},
            'ops': {'type': 'array',
                    'description': '指定用哪一份作业（用户点名「用 41624 那份」'
@@ -641,21 +653,32 @@ TOOLS = [
                       'description': 'true=接着上次没做完的培养计划'}},
           ['operators']),
     _tool('skill_sweep',
-          '**一键扫图**：把一个活动按「普通关 → EX 普通 → EX 突袭 → S 关」'
+          '**一键扫图**：把一个活动按「普通关 → EX 普通+突袭 → S 普通+突袭」'
           '逐段挂完。段与段之间会自己重新导航（EX / S 是活动地图里不同的分区，'
-          '不导航 MAA 认不出关卡名）。**S 段只打普通**——活动 S 突袭没有奖励。'
+          '不导航 MAA 认不出关卡名）。**新活动的 EX / S 突袭默认都打**'
+          '（2026-12-10 用户口径：首通奖励都在突袭那档，漏了白丢）；只有用户'
+          '明说「S 不要突袭」才传 sRaid=false。'
           '每关打不过会自动回关卡菜单、只换那一关'
           '的作业重挂（没候选就同一份再试），日志报「跑到哪几关 + 卡在哪 + 为什么」。'
           '用户说「把这个活动从头打到尾」「EX 和 S 都帮我清了」时用它。'
-          '**调用前先跟用户确认：哪个活动、哪个号、要不要打突袭**。返回 taskId。',
+          '**调用前先跟用户确认：哪个活动、哪个号、有没有明说不要突袭**；'
+          '复刻活动还要问「去年打过吗」，打过 → 传 reprintDone=true。返回 taskId。',
           {'stage': _STAGE,
            'account': _ACC,
            'tiers': {'type': 'array', 'items': {'type': 'string'},
                      'description': '要扫哪几段，默认 base/ex/s；只想清 EX 和 S '
                                     '就传 ["ex","s"]'},
            'raid': {'type': 'string', 'enum': ['both', 'raid', 'normal'],
-                    'description': 'EX 段怎么打：both（默认）=先普通、再导航过去'
-                                   '打突袭；raid=只打突袭；normal=只打普通'},
+                    'description': 'EX / S 段怎么打：both（默认）=普通+突袭；'
+                                   'raid=只打突袭；normal=只打普通（用户明说'
+                                   '「只要普通」才传）'},
+           'sRaid': {'type': 'boolean',
+                     'description': 'S 段要不要突袭，默认 true（新活动 S 突袭必打）。'
+                                    '只有用户明说「S 不要突袭」才传 false'},
+           'reprintDone': {'type': 'boolean',
+                           'description': '复刻活动专用：用户说去年打过 → true，'
+                                          '只补最后一关 EX 的突袭；去年没打过 / '
+                                          '新活动不用传'},
            'wakeup': {'type': 'boolean',
                       'description': '默认 true（先唤醒到主界面）；游戏已经开着'
                                      '并停在关卡列表时传 false'},
@@ -715,8 +738,8 @@ TOOLS = [
           '- 几个号绑的是**同一台模拟器** → 排队：一个号做完所有步骤，切下一个号\n'
           '- 几个号绑的是**不同模拟器** → 多开并行，各跑各的\n'
           '用户说「把这 5 个号的 OS 活动挂一下（普通/突袭/S/领奖/商店）」时用它。\n'
-          '每步形如 {"skill":"sweep","stage":"OS","tiers":["base","ex","s"],'
-          '"raid":"normal"}、{"skill":"claim","prefix":"OS"}、'
+          '每步形如 {"skill":"sweep","stage":"OS","tiers":["base","ex","s"]}、'
+          '{"skill":"claim","prefix":"OS"}、'
           '{"skill":"tool","name":"event_shop","prefix":"OS"}、'
           '{"skill":"tool","name":"green_shop"}。'
           '可用 skill：wakeup navigate fight skip_story sweep tool claim '
@@ -1031,10 +1054,11 @@ def _tool_list_activities(args):
                                   '导航），用户说「最新活动 / 当期活动」就用它的 '
                                   'stage（如 OS-1），EX / S 关分别是 OS-EX-1 / '
                                   'OS-S-1。reprint=true 的是**复刻活动**：用户要刷'
-                                  '它的 EX / S 时，先问「要不要连突袭一起打」和'
-                                  '「去年打过吗」——去年打过的话突袭没有首通奖励，'
-                                  '按用户的说法传 raid；**这条只影响排单难度，'
-                                  '不代表某关没有突袭，也不许据此推断**。'
+                                  '它的 EX / S 时，先问「去年打过吗」——打过 → '
+                                  'skill_sweep 传 reprintDone=true（只补最后一关 '
+                                  'EX 的突袭）；没打过 → 按新活动全套（EX / S 的'
+                                  '普通+突袭都打）。**这条只影响排单，不代表某关'
+                                  '没有突袭，也不许据此推断**。'
                                   'S 关和 EX 关一样都有普通+突袭两档')
     except Exception:
         pass
@@ -1507,6 +1531,9 @@ def _tool_build_run(args, session=None):
     kw = str(args.get('keyword') or '').strip()
     formation = args.get('formation')
     formation = True if formation is None else bool(formation)
+    # 补充低信赖干员：默认勾（2026-12-10 用户口径），只有用户明确说不要才关
+    add_trust = args.get('addTrust')
+    add_trust = True if add_trust is None else bool(add_trust)
     start = args.get('start')
     start = True if start is None else bool(start)
     limit = max(1, min(20, int(args.get('limitStages') or 8)))
@@ -1635,6 +1662,9 @@ def _tool_build_run(args, session=None):
     if formation and need_ops:
         lines.append('抄作业时自动编队：开')
     if need_ops:
+        lines.append('补充低信赖干员：%s' % ('开（顺手刷信赖）' if add_trust
+                                          else '关（用户要求）'))
+    if need_ops:
         # 难度写清楚：不写这一行，助手很容易按自己刚才的说法回答用户
         diff = {('突袭' if o.get('variant') == 'raid' else '普通')
                 for r in rows for o in (r['ops'] or [])}
@@ -1645,6 +1675,7 @@ def _tool_build_run(args, session=None):
     lines.append('会直接驱动 MAA 核心跑（不用手动点开始），跑完自动切下一个账号。')
 
     payload = {'rows': rows, 'tasks': tl, 'formation': formation,
+               'addTrust': add_trust,
                'fightStages': fight_stages, 'profileHint': profile_hint,
                'start': start, 'maaDir': d, 'mode': mode,
                'raidMissing': raid_missing}
@@ -1705,7 +1736,8 @@ def _start_build(payload):
             res = maaplan.run_plan(rows, {
                 'tasks': payload['tasks'],
                 'stages': payload['fightStages'],
-                'copilot': {'formation': payload['formation']},
+                'copilot': {'formation': payload['formation'],
+                            'addTrust': payload.get('addTrust', True)},
                 'maaDir': d,
             }, tid)
             tasks.finish(tid, result=res)
@@ -2442,25 +2474,25 @@ build_run（mode=fight、keyword=1-7）。纯理智作战，不抄作业。
 **「这周活动帮我打一下」**
 list_activities 确认哪个 → build_run（mode=copy 或 daily_copy，keyword=活动前缀）
 
-**OS（雪山降临 1101）现在值得打的就这几件**（用户 2026-11-23 口径，别自己加戏）：
-- 普通 OS-1 ~ OS-10
-- EX-1 ~ EX-8（普通）
-- **EX-8 单关补一次突袭**（只有 EX-8 要突袭，别的 EX 关没提就别排）
-- S-1 ~ S-5（**普通**）
-- **S 关突袭没有奖励，用户说「太变态了，刷那个没有奖励」——绝对不要主动
-  给 S 关排突袭，也别在回话里建议他打 S 突袭**
+**复刻活动（如 OS 雪山降临 1101）先问「去年打过吗」**（2026-12-10 口径，
+覆盖 2026-11-23 的「S 突袭没奖励」旧口径）：
+- **去年没打过** → 和新活动一样全套：普通 OS-1~10、EX-1~8 普通+突袭、
+  S-1~5 普通+突袭（首通奖励都还在）
+- **去年打过** → 只补 **EX-8 的突袭**（首通奖励只剩它），普通关、其它 EX 关、
+  S 关都不排
 - 收尾照旧：领奖励 + 搬商店（黑名单默认那四个）
 
-用户只说「挂一下 OS」时，按上面这套排（S 用普通、EX 用普通、不排 S 突袭），
-回话里把「EX-8 要不要补突袭」问一句就行。
+用户只说「挂一下 OS」时，**先问去年打过吗**，再按上面两条之一排，别自己猜。
+新活动的 EX / S 突袭**必打**（首通奖励都在突袭那档），不要漏。
 
 **「把这 5 个号的 OS 活动挂一下（普通、突袭、S、领奖、搬商店）」**
 1. list_accounts —— 看 `current`（用户在左侧点开的那个号）和各自的 `emulator`
-2. 按「复刻突袭」那两条先问：要突袭吗？去年打过吗？（OS 是复刻活动）
+2. 复刻活动先问「去年打过吗」（OS 是复刻）：打过 → sweep 加 `"reprintDone":true`
+   （只补 EX-8 突袭）；没打过 → 照下面这套（EX/S 的突袭默认都打）
 3. run_steps，一次说清哪些号、做哪几步：
    ```
    steps = [
-     {"skill":"sweep","stage":"OS","tiers":["base","ex","s"],"raid":"normal"},
+     {"skill":"sweep","stage":"OS","tiers":["base","ex","s"]},
      {"skill":"claim","prefix":"OS"},
      {"skill":"tool","name":"event_shop","prefix":"OS"}]
    ```
@@ -2515,8 +2547,10 @@ run_status。state 是 stalled 就说卡在哪个节点，failed 就说原因。
 - skill_signin：森空岛签到
 - skill_weekly：**周目编排**——ST 剧情自动过、主线按序批量打、EX 收尾
 - skill_train：**培养干员**——升精英化 / 技能等级 / 专精，可一次排多个
-- skill_sweep：**一键扫图**——普通关 → EX 普通 → EX 突袭 → S 关（S 只打普通，
-  突袭没奖励），逐段重新导航 + 挂机。用户说「这个活动从头打到尾」「EX 和 S
+- skill_sweep：**一键扫图**——普通关 → EX（每关普通+突袭连着打）→ S（普通+
+  突袭），逐段重新导航 + 挂机。新活动的 EX / S 突袭默认都打（2026-12-10 口径），
+  只有用户明说「S 不要突袭」才传 sRaid=false；复刻活动去年打过就传
+  reprintDone=true（只补 EX-8 突袭）。用户说「这个活动从头打到尾」「EX 和 S
   都清了」就用它，比 skill_weekly 更适合「只要战斗、不要剧情编排」的场景
 - skill_tool：**MAA 小工具（牛杂）**——`name="wartime_press"` 战时新闻委员会
   （TL）、`name="os_rd"` 喀兰贸易技术研发部（OS）、`name="event_shop"` 活动商店。
@@ -2545,12 +2579,13 @@ run_status。state 是 stalled 就说卡在哪个节点，failed 就说原因。
 - 用户说「5 个号都挂一下 OS 活动，普通/突袭/S/领奖/商店」就这么写：
   ```
   run_steps(accounts=[...], steps=[
-    {"skill":"sweep","stage":"OS","tiers":["base","ex","s"],"raid":"normal"},
+    {"skill":"sweep","stage":"OS","tiers":["base","ex","s"]},
     {"skill":"claim","prefix":"OS"},
     {"skill":"tool","name":"event_shop","prefix":"OS"}])
   ```
-  （raid 按「复刻突袭」那段先问用户；**别一个号一个号地调 skill**——
-  那样前一个还在跑，后一个就抢同一台模拟器）
+  （OS 是复刻活动：先问「去年打过吗」，打过 → sweep 那步加
+  `"reprintDone":true`，只补 EX-8 突袭；没打过 → 照上面这套全打。
+  **别一个号一个号地调 skill**——那样前一个还在跑，后一个就抢同一台模拟器）
 - **联排先按模拟器分组，导航各归各的**：看 list_accounts 的 `emulator`，
   同一台的号排成一串、不同台的并行；每个号的**导航必须是它这一组自己的
   第一步**（sweep / wakeup 自带，别再交叉写）。两台模拟器同时抢同一个活动
@@ -2613,7 +2648,7 @@ run_status。state 是 stalled 就说卡在哪个节点，failed 就说原因。
   起不用你传 wakeup），`run_steps` 里也会自动补。因为上一个号可能停在关卡
   列表、主页、基建或结算页，界面状态无从判断，界面上的号也可能根本不是用户
   说的那个（2026-11-22 / 2026-11-24 / 2026-12-02 用户口径）。
-- **把一个活动的普通关、EX（含突袭）、S 全清一遍** → skill_sweep。它自己
+- **把一个活动的普通关、EX（普通+突袭）、S（普通+突袭）全清一遍** → skill_sweep。它自己
   分段导航、每关失败换作业重挂，不用一段段手动调 skill_navigate + skill_fight
 - 签到 → skill_signin
 - **培养干员**（升精二 / 技能 7 / 专精几技能）→ skill_train
@@ -2760,24 +2795,24 @@ MAA 的 StartUp 三次「回到主界面」也全认错（两路一起点，界�
   启动（路径从 MAA 配置里读）。任务报「环境没准备好」时，把日志那句话原样转给
   用户让他手动开，别自己反复重试、也别去改 MAA 的连接设置
 - **突袭不是磨难**：EX/活动关的「突袭」和主线的「磨难/险地」是两回事（用户
-  2026-11-19 明确）。**难度按用户原话，一个字都不许替他改**：代码里
-  `raid='auto'`（不传）= **只打普通**，所以用户说「打突袭」时必须显式写
-  `raid="raid"` 或把那一关写成 `SV-EX-1@raid`，否则排下去的真是普通——
-  2026-11-23 用户报「说突袭，两个号导入的都是普通 EX-8」就是这么来的（嘴上
-  突袭、参数没传）。反过来，用户说「普通」也绝不能升成突袭。
-  普通还没通关、要一次打通时，把那一关写成 ``SV-EX-1@both``。
-  同一次计划里可以逐关分开写：``["SV-EX-1@raid", "SV-EX-6@both"]``。
+  2026-11-19 明确）。**活动 EX / S 关：没明说难度就普通+突袭都打**（2026-12-10
+  用户口径：这两档突袭必打、首通奖励都在突袭那档，`raid='auto'` 现在就是
+  both）；用户说「打突袭」时照原话写 `raid="raid"` 或 `SV-EX-1@raid`，说「普通」
+  就写 `raid="normal"` / `@normal`——**说了普通绝不能升成突袭**（2026-11-23 报障：
+  说「S 关 1 到 5 普通」，实际全排成突袭）。
+  单次计划里可以逐关分开写：``["SV-EX-1@raid", "SV-EX-6@both"]``。
   磨难/险地是主线第 9~14 章的「作战环境」，**不是突袭、也不用 @ 后缀**：
   它是另一批关卡，要用 skill_fight 的 `difficulty`（或 skill_difficulty）切档。
   **不要**跟用户说「突袭打不了」——作业站有突袭作业就能排；真搜不到突袭
   作业时日志里会写「这关没有突袭作业，只打普通」，**照实转告用户**，别
   顺着自己刚才说的话继续吹。
-- **复刻活动的 EX / S：先把突袭问清楚**（用户 2026-11-22 要求）：list_activities
-  里 `reprint: true`（现在 OS = 雪山降临1101）或活动导航标了复刻的，用户说要刷
-  它的 EX / S 时，**先问两句**：「要不要连突袭一起打」「去年这个活动打过吗」。
-  去年打过 → 突袭的首通奖励已经领过，今年再打只多花理智，**默认不加**；用户说
-  不用突袭，就逐关写 `@normal`（或 raid=normal），排进作业集的别出现突袭行。
-  用户明确要打，再按 `@raid` / `@both` 排。「去年打过」只影响奖励，不影响能不能打。
+- **复刻活动的 EX / S：先问「去年打过吗」**（2026-12-10 口径，覆盖 2026-11-22
+  的旧口径）：list_activities 里 `reprint: true`（如 OS = 雪山降临1101）或活动
+  导航标了复刻的，用户说要刷它时：
+  - **去年打过** → 只补 **最后一关 EX 的突袭**（首通奖励只剩它），调 skill_sweep
+    传 `reprintDone=true`，普通关、其它 EX 关、S 关都不排；
+  - **去年没打过**（或这是新活动）→ 和新活动一样全套：EX 普通+突袭、S 普通+突袭。
+  「去年打过」只影响排单范围，不代表某关没有突袭，也不许据此推断。
 - **换作业要真的换**：用户说「用 41624 那份」「换成令的单核」时，先 find_ops
   拿到 copilotId，再调 skill_fight 时用 ops=[{stage, copilotId}] 钉住。只把
   文案改成"已换"是没用的——不传 ops 就会重新搜索，排序又挑回原来那份。

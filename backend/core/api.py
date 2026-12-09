@@ -960,7 +960,8 @@ def api_multi_apply(_q, body):
             res = maaplan.run_plan(rows, {
                 'tasks': tl,
                 'stages': plan_data.get('fightStages') or [],
-                'copilot': {'formation': bool(plan_data.get('formation', True))},
+                'copilot': {'formation': bool(plan_data.get('formation', True)),
+                            'addTrust': bool(plan_data.get('addTrust', True))},
                 'maaDir': d,
             }, tid)
             tasks.finish(tid, result=res)
