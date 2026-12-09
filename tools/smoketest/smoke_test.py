@@ -6202,7 +6202,8 @@ def check_event_os(tmp):
     # 那条手补自动让位（包里有同前缀关卡就不该再摆一条 count=0 的假活动）。
     # 注意 id 是 act56side，按 prefix 找才稳
     ds = next((r for r in acts if r.get('prefix') == 'DS'), {})
-    assert ds.get('count') == 9, 'DS 的关数要从资源包读（8 战斗 + TR-1）：%s' % ds
+    assert ds.get('count') == 17, \
+        'DS 的关数要从资源包读（8 普通 + TR-1 + 8 EX，2026-12-09 16:00 开 EX）：%s' % ds
     assert not ds.get('manual'), '包里有数据时手补要让位'
     # 手补机制本身还要能用：拿一个包里绝对没有的前缀验，别绑在真实活动上
     # （真实活动一旦进包，这条断言就会像 2026-12-02 这样突然失效）
