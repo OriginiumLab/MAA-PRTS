@@ -1911,7 +1911,15 @@ async function showOpDetail(op, variant) {
           const bits = [];
           if (req.elite != null) bits.push('精' + req.elite);
           if (req.level != null) bits.push(req.level + ' 级');
-          if (req.skill_level != null) bits.push(req.skill_level >= 8 ? ('专' + (req.skill_level - 7) + ' 技能' + (req.skill || 1)) : ('技能 ' + req.skill_level));
+          // 技能序号在条目顶层（o.skill），req 里只有等级；0/未写 = 作者没指定，不补成 1 技能
+          const sl = req.skill_level != null ? req.skill_level : req.skillLevel;
+          const sk = Number(o.skill) || Number(req.skill) || 0;   // '0'/0/未写都不显示序号
+          if (sl != null) {
+            const lv = sl >= 8 ? '专' + (sl - 7) : sl + ' 级';
+            bits.push(sk ? '技能' + sk + ' ' + lv : (sl >= 8 ? lv : '技能 ' + lv));
+          } else if (sk && o.skillKnown !== false) {
+            bits.push('技能' + sk);
+          }
           if (req.module) bits.push('模组 ' + req.module);
           // 名字上色：借的那个人紫、缺练度的橙，跟顶部提示一对；
           // 替换条目（#92）绿字 + 「由黍1替换」标注
