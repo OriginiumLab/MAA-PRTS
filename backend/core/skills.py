@@ -607,6 +607,8 @@ def skill_wakeup(params, log, tid=None):
             r = None
         if r:
             log('%s，这次不唤醒（省一次客户端重启）' % r.get('detail'))
+            tasks.step(tid, 'wake', '唤醒 / 切号', 'skip',
+                       '%s（没重启客户端）' % (r.get('detail') or '已在主界面'))
             return {'ok': True, 'how': r['how'], 'account': file,
                     'detail': r.get('detail')}
 
@@ -635,9 +637,11 @@ def skill_wakeup(params, log, tid=None):
     if stagenav.at_home(t) and not stagenav.on_login_page(t) \
             and not stagenav.in_story_page(t) and not stagenav.in_story_dialog(t):
         log('已经在主界面，不用唤醒')
+        tasks.step(tid, 'wake', '唤醒 / 切号', 'skip', '已在主界面')
         return {'ok': True, 'how': 'already-home', 'account': file}
     if not t.restart_app(log):
         raise RuntimeError('唤醒失败：重启后没回到主界面（看日志排查）')
+    tasks.step(tid, 'wake', '唤醒 / 切号', 'ok', '重启客户端回主界面')
     return {'ok': True, 'how': 'adb-restart', 'account': file}
 
 
@@ -716,7 +720,12 @@ def skill_navigate(params, log, tid=None):
     if not _ensure_game(t, log, tid, file):
         raise RuntimeError('游戏没在跑，自动唤醒也没起来（看上面的唤醒日志）——'
                            '手动开一下客户端或检查模拟器，再让我导航')
+    # 链路图：导航是最容易「点半天点不到位」的一步，成败都要留在图上
+    _nkey = 'nav:%s' % str(stage).upper()
+    tasks.step(tid, _nkey, '导航 · %s' % stage, 'run')
     ok, why = stagenav.goto_stage_list(t, stage, log)
+    tasks.step(tid, _nkey, None, 'ok' if ok else 'fail',
+               '' if ok else str(why or '导航没到位')[:60])
     if not ok:
         raise RuntimeError('导航失败：%s' % why)
     out = {'ok': True, 'stage': stage, 'input': raw, 'why': why}
@@ -1317,6 +1326,9 @@ def skill_fight(params, log, tid=None):
     stages, wants = _parse_stages(params.get('stages'))
     if not stages:
         raise ValueError('缺 stages（要打哪些关）')
+    # 链路图第一节点：预检 + 挑作业要跑好几秒到十几秒（要连作业站），不给
+    # 个节点用户会以为「点了没反应」（2026-12-12 右栏任务进度）
+    tasks.step(tid, 'plan', '排计划（识别关卡 / 预检练度）', 'run')
     # 用户点名某份作业（「用 41624 那份」「换成令的单核」）时钉住作业 id。
     # 以前没有这个入口，助手只能重新搜，排序总是回到同一份（评分最高的），
     # 用户就看到「换作业没生效，还是同一份」。
@@ -1558,11 +1570,20 @@ def skill_fight(params, log, tid=None):
         # 那 9 理智已经烧掉了），所以这里提前把风险说清楚，让人先去更新资源。
         # 2026-12-09 用户报的就是这个：MAA 资源停在 12-02，DS-EX-1~8 全被拒。
         _warn_maa_res(rows, spec.get('maaDir') or '', log)
+    # 计划定稿：几关、几趟（普通+突袭算两趟）。链路图上的「排计划」到这里收绿，
+    # 后面唤醒 / 导航 / 逐关由跑机层打点（见 maaplan._planned_steps）。
+    _rows = spec.get('copilotList') or []
+    tasks.step(tid, 'plan', None, 'ok',
+               '%d 关 / %d 趟' % (len(stages), len(_rows) or len(stages)))
     if with_nav:
         log('带唤醒+导航的全套流程')
     else:
         log('直跑模式：不唤醒不导航，从当前界面直接接手'
             '（要全套流程就说「带唤醒」）')
+        tasks.step(tid, 'wake', '唤醒 / 切号', 'skip', '直跑模式，不唤醒')
+        tasks.step(tid, 'nav', '导航', 'skip', '直跑模式，界面已在关卡列表')
+    if with_nav and no_switch:
+        tasks.step(tid, 'wake', '唤醒 / 切号', 'skip', '按用户要求不切号')
     if tail:
         log('切号名：%s' % tail)
     else:
@@ -1666,6 +1687,16 @@ def skill_fight(params, log, tid=None):
         log('本轮没正常结束：%s'
             % ((r or {}).get('error') or (r or {}).get('failed_why')
                or '看上面的报错')[:120])
+    # 链路图收尾节点：一句话交代这轮到底成没成（右栏最后那个节点）
+    if user_stop:
+        tasks.step(tid, 'settle', '收尾结算', 'skip',
+                   '你按了停止，跑到 %d 关' % len(trail))
+    elif ok_chain and not got_bad:
+        tasks.step(tid, 'settle', '收尾结算', 'ok', '全部跑完（%d 关）' % len(trail))
+    else:
+        tasks.step(tid, 'settle', '收尾结算', 'fail',
+                   (failed and ('卡在 %s' % failed))
+                   or ('翻车 %d 关' % len(got_bad)) or '任务链报错')
     # 实际排下去的难度（逐关）。助手回复里说到难度**只能引用这个**：以前它
     # 照着「EX 关默认突袭」那句描述回话，排进去的却是普通，用户以为是程序坏了。
     diff = {}
@@ -2395,6 +2426,7 @@ def skill_sweep(params, log, tid=None):
     raw = (params.get('stage') or params.get('keyword') or '').strip()
     if not raw:
         raise ValueError('缺 stage（活动名或代号前缀，如 覆潮之下 / SV）')
+    tasks.step(tid, 'plan', '识别活动 / 分段', 'run')
     file = _account_file(params.get('account') or '')
     d = _maa_dir_of(file)
     tiers = params.get('tiers')
@@ -2408,6 +2440,8 @@ def skill_sweep(params, log, tid=None):
     if not segs:
         raise ValueError('「%s」里没有可挂的关卡' % title)
     log('扫图计划（%s）：%d 段' % (title, len(segs)))
+    tasks.step(tid, 'plan', '识别活动 / 分段', 'ok',
+               '%s · %d 段' % (title, len(segs)))
     for i, seg in enumerate(segs, 1):
         more = (' 等 %d 关' % len(seg['codes']) if len(seg['codes']) > 8 else '')
         log('  %d) %s：%s%s' % (i, seg['name'],
@@ -2433,21 +2467,27 @@ def skill_sweep(params, log, tid=None):
             log('用户按了停止，剩下的 %d 段不跑了' % (len(segs) - i + 1))
             break
         want = {c.upper(): seg['variant'] for c in seg['codes']}
+        # 链路图：一段一个节点（段里的关由 run_core 铺在后面）
+        skey = 'seg:%d:%s' % (i, seg['name'])
+        tasks.step(tid, skey, '第 %d 段 · %s' % (i, seg['name']), 'run',
+                   '%d 关' % len(seg['codes']))
         try:
             # 这一段只要这一档：普通段不会拿突袭作业顶，反之亦然
             picks, pool = _select_ops(seg['codes'], file, log, wants=want,
                                       strict=True, depth=3)
         except ValueError as e:
             log('这一段跳过：%s' % e)
+            tasks.step(tid, skey, None, 'skip', str(e)[:60])
             continue
         rows = maaplan.prepare_copilot(picks, d, log=log)
         if params.get('nav', True):
             # 段与段之间必须重新导航：EX / S 在活动地图里是不同分区
             try:
                 skill_navigate({'stage': seg['nav'], 'account': file,
-                                'accountName': tail}, log)
+                                'accountName': tail}, log, tid=tid)
             except Exception as e:
                 log('导航没成功（%s），这一段先跳过' % e)
+                tasks.step(tid, skey, None, 'skip', '导航没成功，这一段跳过')
                 continue
         spec = {'tasks': ['copilot'],
                 'copilotList': rows,
@@ -2470,6 +2510,7 @@ def skill_sweep(params, log, tid=None):
             bad.append({'stage': '、'.join(seg['codes'][:3]) + '…',
                         'why': '%s: %s' % (type(e).__name__, e),
                         'segment': seg['name']})
+            tasks.step(tid, skey, None, 'fail', str(e)[:60])
             continue
         # 逐关成败不统计（MAA 在 Copilot 里不报），只收「跑过哪几关」和真失败
         ran = [str(x) for x in (r.get('stage_trail') or [])]
@@ -2480,6 +2521,9 @@ def skill_sweep(params, log, tid=None):
         all_swaps.extend(r.get('swaps') or [])
         log('第 %d 段结束：跑到 %d 关%s'
             % (i, len(ran), ('，翻车 %d 关' % len(fail)) if fail else ''))
+        tasks.step(tid, skey, None, 'ok' if not fail else 'fail',
+                   '跑到 %d 关%s' % (len(ran),
+                                    ('，翻车 %d 关' % len(fail)) if fail else ''))
         if str((r or {}).get('paused') or '') == '手动停止':
             log('已停止（你按了停止），剩下的段不跑了')
             break
@@ -2496,6 +2540,9 @@ def skill_sweep(params, log, tid=None):
     if all_swaps:
         log('全程自动换过 %d 次作业' % len(all_swaps))
     log('注：MAA 只报「跑到哪一关」和任务链成败，逐关成功数不统计')
+    tasks.step(tid, 'settle', '收尾结算',
+               'ok' if (done and not bad) else 'fail',
+               ('跑到 %d 关' % len(done)) + (('，翻车 %d 关' % len(bad)) if bad else ''))
     return {'ok': bool(done) and not bad, 'title': title,
             'segments': len(segs),
             'stagesRan': done, 'stagesFailed': bad, 'swaps': all_swaps,

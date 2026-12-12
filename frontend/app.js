@@ -2180,7 +2180,9 @@ async function applyToMaa() {
 /* root 里放日志的容器：默认 #task-log；签到面板两块日志各有各的 id，
    所以允许传 sel 指定（否则只能给两块日志复制一套轮询逻辑）。
 
-   ``onNew`` 可选：``(lines, kind)`` —— kind 为 'line' / 'ok' / 'err'。
+   ``onNew`` 可选：``(lines, kind, owners, steps)`` —— kind 为 'line' / 'ok' / 'err'。
+   ``steps`` 是后端打好的链路图节点（预检 / 唤醒 / 导航 / 每一关，见
+   tasks.step），每 tick 给全量；右栏拿它重画链路图，其它用法不看这个参数就行。
    右栏按账号分栏时用它把行收进内存（而不是直接写 DOM），弹窗用法不传就行。 */
 function pollTask(tid, root, sel, onNew) {
   return new Promise((resolve, reject) => {
@@ -2199,6 +2201,10 @@ function pollTask(tid, root, sel, onNew) {
       });
       box.scrollTop = box.scrollHeight;
     };
+    /* 链路图节点：单独一条通道，别混进日志行里（日志要用原文，节点要用状态） */
+    const steps = (t) => {
+      if (onNew && t && t.steps) onNew([], '', t.owners || [], t.steps);
+    };
     const tick = async () => {
       if (done) return;
       // 承载日志的弹窗被关掉了就别再空转（任务本身在后台跑，不用我们管）
@@ -2206,6 +2212,7 @@ function pollTask(tid, root, sel, onNew) {
       try {
         const t = await api('/api/task?id=' + tid + '&since=' + since);
         since = t.logCount || since;
+        steps(t);
         if (t.logs && t.logs.length) push(t.logs, 'line', t.owners);
         if (t.status === 'done') {
           done = true;
@@ -7951,6 +7958,8 @@ function sideTaskOf(tid, name) {
       file: S.current || '',
       owners: [],                 // 后端 /api/task 会带上来，见 sideAddLines
       lines: [],
+      steps: [],                  // 链路图节点（后端 tasks.step 打的），见 sideAddSteps
+      stepsSig: '',
       startedAt: Date.now(),
     };
     CHAT.side.tasks.set(tid, t);
@@ -8027,11 +8036,83 @@ function paintSideLog() {
   if (near) box.scrollTop = box.scrollHeight;
 }
 
+/* ---------------- 右栏任务链路图（2026-12-12）----------------
+   用户的口径：「agent 看不见任务进度，日志上方腾一块专门显示，唤醒 / 导航 /
+   挂关卡都用链路图显示，通过的绿色、出错的红色」。
+
+   数据全部来自后端打点（tasks.step），前端只负责画——早先想过从日志文本里
+   正则扒「导航完成 / ✓ DS-EX-1 完成」，但那些话随时会被改，改一句链路就断。
+   节点状态：pending 灰 / run 琥珀呼吸 / ok 绿 / fail 红 / skip 虚线灰。
+   一栏只显示**当前账号的一条链**（多开时按账号切，和日志同一套归属规则）：
+   优先那条还在跑的，都跑完了就显示最近一次的（能看到上一轮的结果）。 */
+function stepsTaskVisible(t, cur) {
+  const own = (t.owners || []).filter(Boolean);
+  if (own.length && cur && !own.includes(cur)) return false;
+  return (t.steps || []).length > 0;
+}
+
+function sideAddSteps(tid, steps) {
+  const t = CHAT.side.tasks.get(tid);
+  if (!t || !steps || !steps.length) return;
+  // 只在「节点或状态真的变了」时重画：pollTask 每 700ms 来一次全量，
+  // 每次都重建 DOM 会把右栏的滚动位置和 hover 一起打断。
+  const sig = steps.map(s => (s.key || '') + ':' + (s.status || '')).join('|');
+  if (t.stepsSig === sig) { t.steps = steps; return; }
+  t.steps = steps;
+  t.stepsSig = sig;
+  paintSteps();
+}
+
+function paintSteps() {
+  const box = $('#chat-steps');
+  if (!box) return;
+  const cur = CHAT.side.cur || '';
+  let pick = null;
+  let pickRun = false;
+  CHAT.side.tasks.forEach(t => {
+    if (!stepsTaskVisible(t, cur)) return;
+    const running = (t.steps || []).some(s => s.status === 'run');
+    if (!pick) { pick = t; pickRun = running; return; }
+    if (running && !pickRun) { pick = t; pickRun = true; return; }
+    // 都是「在跑」或都是「跑完了」：留最近那个
+    if (running === pickRun && (t.startedAt || 0) > (pick.startedAt || 0)) pick = t;
+  });
+  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  if (!pick) {
+    box.innerHTML = '<div class="chat-steps-empty">任务跑起来后，唤醒 → 导航 → '
+      + '关卡会在这里连成一条链路。</div>';
+    return;
+  }
+  const steps = pick.steps || [];
+  const okN = steps.filter(s => s.status === 'ok').length;
+  const badN = steps.filter(s => s.status === 'fail').length;
+  const runN = steps.filter(s => s.status === 'run').length;
+  let flag = '';
+  if (badN) flag = '<span class="steps-flag fail">有翻车</span>';
+  else if (runN) flag = '<span class="steps-flag">进行中</span>';
+  else if (steps.length && okN === steps.length) flag = '<span class="steps-flag ok">全部通过</span>';
+  const html = ['<div class="steps-head"><b>' + esc(pick.name) + '</b>' + flag
+    + '<span class="steps-count">' + okN + '/' + steps.length + '</span></div>'];
+  steps.forEach(s => {
+    const st = ['ok', 'fail', 'run', 'skip'].includes(s.status) ? s.status : 'pending';
+    html.push('<div class="step" data-st="' + st + '"><span class="step-dot"></span>'
+      + '<div class="step-body"><div class="step-label">' + esc(s.label || s.key)
+      + '</div>' + (s.detail ? '<div class="step-detail">' + esc(s.detail) + '</div>' : '')
+      + '</div></div>');
+  });
+  box.innerHTML = html.join('');
+  // 跑到哪跟到哪：有「进行中」的节点就把它滚到可视区中间，不用手动往下翻
+  const runEl = box.querySelector('.step[data-st="run"]');
+  if (runEl) box.scrollTop = Math.max(0, runEl.offsetTop - box.clientHeight / 2);
+  else if (near) box.scrollTop = box.scrollHeight;
+}
+
 /* 切账号：先按新账号重画，再把这个号以前跑过的任务补进来（后端内存里
    还留着最近 40 条，包括切号前就已经跑完的） */
 function chatSideSwitch(file) {
   CHAT.side.cur = file || '';
   paintSideLog();
+  paintSteps();
   const f = file || '';
   if (!f || CHAT.side.loaded[f]) return;
   CHAT.side.loaded[f] = true;
@@ -8045,6 +8126,9 @@ function chatSideSwitch(file) {
         file: (t.owners || [])[0] || f,
         owners: t.owners || [],
         lines: [],
+        // 切号回来也能看到上一轮跑的链路（后端 for_owner 把 steps 一起给了）
+        steps: t.steps || [],
+        stepsSig: '',
         startedAt: (t.startedAt || 0) * 1000,
       };
       (t.logs || []).forEach(line => {
@@ -8059,7 +8143,7 @@ function chatSideSwitch(file) {
       }
       CHAT.side.tasks.set(t.id, item);
     });
-    if (CHAT.side.cur === f) paintSideLog();
+    if (CHAT.side.cur === f) { paintSideLog(); paintSteps(); }
   }).catch(() => { });
 }
 
@@ -8117,8 +8201,12 @@ function sideTaskWatch(tid, name) {
   CHAT.sideTasks.add(tid);
   sideTaskOf(tid, name);
   paintSideLog();
+  paintSteps();
   pollTask(tid, null, null,
-    (lines, kind, owners) => sideAddLines(tid, lines, kind, owners))
+    (lines, kind, owners, steps) => {
+      sideAddLines(tid, lines, kind, owners);
+      sideAddSteps(tid, steps);
+    })
     .catch(() => { });
 }
 

@@ -9139,6 +9139,8 @@ def main():
                 lambda: check_chain_zone_and_res(tmp))
         r.check('B98 补充低信赖干员默认勾选 / 说了不要才关',
                 lambda: check_trust_fill_default(tmp))
+        r.check('B99 任务链路图：节点幂等 / 逐关染色 / 失败收尾',
+                lambda: check_task_steps(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9994,6 +9996,138 @@ def check_trust_fill_default(tmp):
     src = io.open(os.path.join(REPO, 'backend', 'core', 'maaplan.py'),
                   encoding='utf-8').read()
     assert "'add_trust': False" not in src
+
+
+def check_task_steps(tmp):
+    """B99 任务链路图（右栏「任务进度」，2026-12-12）
+
+    用户口径：「agent 看不见任务进度，右上角日志上方腾一块专门显示，唤醒 /
+    导航 / 挂关卡都用链路图显示，通过的绿色、出错的红色」。
+
+    链路图不能让前端去猜日志文本（改一句措辞就全断），所以后端主动打点。这里
+    钉五件事：
+
+      · ``tasks.step`` 幂等：同一 key 只改状态不重复插节点，``tid`` 为空/过期
+        时静默返回（同步调用和冒烟里直接跑 skill 都不判空）；
+      · 节点能进 ``_public``（``/api/task`` 直接吐它），必须可 JSON 序列化；
+      · ``finish(error=...)`` 把最后一个还在跑的节点染红——skill 里没来得及收尾
+        的失败也要看得见败在哪一步；
+      · 同一关的普通 / 突袭是**两个**节点，且「普通→突袭」换档时上一趟要收绿
+        （只比关卡代号会把上一趟永远挂在「进行中」）；
+      · 收尾补齐最后一关的状态（MaaCore 打完最后一关不会再发「换作业」，不补
+        就会留一个永远转圈的节点）。
+    """
+    _reset_config(tmp)
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import maaplan, tasks
+
+    # ---- ① 幂等 + 全量可序列化 ----
+    tid = tasks.create('skill:fight')
+    try:
+        assert (tasks.get(tid) or {}).get('steps') == []
+        tasks.step(tid, 'plan', '排计划', 'run')
+        tasks.step(tid, 'plan', None, 'ok', '8 关 / 16 趟')
+        nodes = tasks.get(tid)['steps']
+        assert len(nodes) == 1, nodes
+        assert nodes[0]['status'] == 'ok' and nodes[0]['detail'] == '8 关 / 16 趟'
+        # 空 tid / 已过期的 tid 一律静默
+        assert tasks.step(None, 'x', 'y') is None
+        assert tasks.step('nope', 'x', 'y') is None
+        json.dumps(tasks.get(tid), ensure_ascii=False)
+    finally:
+        tasks.finish(tid, result={'ok': True})
+
+    # ---- ② 失败收尾：还在跑的节点染红并带原因 ----
+    tid = tasks.create('skill:fight')
+    tasks.step(tid, 'plan', '排计划', 'ok')
+    tasks.step(tid, 'nav:DS-EX-1', '导航 · DS-EX-1', 'run')
+    tasks.finish(tid, error='RuntimeError: 导航没到位')
+    by_key = {s['key']: s for s in tasks.get(tid)['steps']}
+    assert by_key['plan']['status'] == 'ok', by_key
+    assert by_key['nav:DS-EX-1']['status'] == 'fail', by_key
+    assert '导航没到位' in by_key['nav:DS-EX-1']['detail'], by_key
+
+    # ---- ③ 作业集 → 按顺序铺开的节点（普通 / 突袭分开）----
+    rows = [{'stage_name': 'DS-EX-1', 'filename': 'DS-EX-1_1.json',
+             'is_raid': False},
+            {'stage_name': 'DS-EX-1', 'filename': 'DS-EX-1_9.json',
+             'is_raid': True},
+            {'stage_name': 'DS-1', 'filename': 'DS-1_2.json', 'is_raid': False}]
+    plan = maaplan._planned_steps(rows)
+    keys = [k for k, _ in plan]
+    assert keys == ['st:DS-EX-1:normal', 'st:DS-EX-1:raid', 'st:DS-1:normal'], keys
+    labels = dict(plan)
+    assert '普通' in labels['st:DS-EX-1:normal'], labels
+    assert '突袭' in labels['st:DS-EX-1:raid'], labels
+    # 只有一档的关不加「· 普通」这种噪音
+    assert labels['st:DS-1:normal'] == 'DS-1', labels
+
+    # ---- ④ 事件驱动染色：普通跑完 → 突袭开跑，上一趟必须收绿 ----
+    tid = tasks.create('skill:fight')
+    state = {'stage': '', 'trail': [], 'results': [], 'nodes': {},
+             'by_file': {os.path.basename(r['filename']): r['stage_name']
+                         for r in rows},
+             'cid_of': {}, 'cur_cid': 0,
+             'raid_of': {os.path.basename(r['filename']): bool(r['is_raid'])
+                         for r in rows},
+             'step': tasks.step_factory(tid), 'cur_key': '', 'node_status': {}}
+    for k, lb in plan:
+        maaplan._node(state, k, lb, 'pending')
+
+    def ev(filename, stage_name):
+        maaplan._on_core_event(
+            {'kind': 'extra', 'what': 'CopilotListLoadTaskFileSuccess',
+             'data': {'file_name': filename, 'stage_name': stage_name}},
+            lambda *_: None, tid, state)
+
+    def status_of():
+        return {s['key']: s['status'] for s in tasks.get(tid)['steps']}
+
+    ev('DS-EX-1_1.json', 'DS-EX-1')
+    st0 = status_of()
+    assert st0['st:DS-EX-1:normal'] == 'run', st0
+    assert st0['st:DS-EX-1:raid'] == 'pending', st0
+    ev('DS-EX-1_9.json', 'DS-EX-1')          # 同一关换档
+    st1 = status_of()
+    assert st1['st:DS-EX-1:normal'] == 'ok', st1
+    assert st1['st:DS-EX-1:raid'] == 'run', st1
+
+    # 翻车：这一趟染红
+    maaplan._mark_fail({'chain': 'Copilot', 'why': 'EndOfAction'},
+                       lambda *_: None, state)
+    assert status_of()['st:DS-EX-1:raid'] == 'fail', status_of()
+
+    # ---- ⑤ 收尾：最后一关没有「换作业」可等，得自己补 ----
+    state.update({'stage': 'DS-EX-1', 'cur_key': 'st:DS-EX-1:raid'})
+    maaplan._settle_steps(state, [], False, False)
+    assert status_of()['st:DS-EX-1:raid'] == 'ok', status_of()
+
+    state.update({'stage': 'DS-1', 'cur_key': 'st:DS-1:normal'})
+    maaplan._settle_steps(state, [{'stage': 'DS-1', 'why': '漏怪'}], False, False)
+    node = {s['key']: s for s in tasks.get(tid)['steps']}['st:DS-1:normal']
+    assert node['status'] == 'fail' and '漏怪' in node['detail'], node
+
+    state.update({'stage': 'DS-1', 'cur_key': 'st:DS-1:normal'})
+    maaplan._settle_steps(state, [], False, True)      # 用户按了停止
+    assert status_of()['st:DS-1:normal'] == 'skip', status_of()
+    tasks.finish(tid, result={'ok': True})
+
+    # ---- ⑥ 前端接得上：面板 / 画法 / 轮询透传都要在 ----
+    html = io.open(os.path.join(REPO, 'frontend', 'index.html'),
+                   encoding='utf-8').read()
+    assert 'id="chat-steps"' in html, '右栏没给链路图留位置'
+    assert html.index('id="chat-steps"') < html.index('id="chat-side-log"'), \
+        '链路图必须在日志上方'
+    js = io.open(os.path.join(REPO, 'frontend', 'app.js'),
+                 encoding='utf-8').read()
+    for need in ('function paintSteps', 'function sideAddSteps',
+                 'sideAddSteps(tid, steps)', 'paintSteps()'):
+        assert need in js, need
+    css = io.open(os.path.join(REPO, 'frontend', 'style.css'),
+                  encoding='utf-8').read()
+    for need in ('.chat-steps', '.step[data-st="ok"]', '.step[data-st="fail"]',
+                 '.step[data-st="run"]'):
+        assert need in css, need
 
 
 def check_plan_env_gate(tmp):

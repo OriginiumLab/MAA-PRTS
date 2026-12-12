@@ -25,6 +25,13 @@
   --mint-rgb: 94, 234, 212;   /* 半透明的薄荷色一律写 rgba(var(--mint-rgb), a)——
                                  --mint 是十六进制，套进 rgba() 是非法值 */
   --mint-dim: rgba(94, 234, 212, 0.12);
+  /* 链路图 / 日志的「通过 / 翻车」两色（2026-12-12）：以前是散落的 #62bd87
+     和 #e5697a 写死，浅色主题下对比度不够；现在统一走变量，themes.css 里
+     浅色那套会覆盖成更深的一版 */
+  --ok: #62bd87;
+  --ok-rgb: 98, 189, 135;
+  --bad: #e5697a;
+  --bad-rgb: 229, 105, 122;
   --indigo: #8b93ff;
   --amber: #f5b955;
   --rose: #ff7a8a;
@@ -2823,6 +2830,86 @@ body.drawer-open .basket-fab { opacity: 0; pointer-events: none; transform: scal
   padding: 10px 12px;
   display: flex; flex-direction: column; gap: 7px;
 }
+/* ---------------- 右栏任务链路图（2026-12-12 用户要求）----------------
+   「唤醒 / 导航 / 挂关卡都用链路图显示，通过的绿色、出错红色」。
+   一条竖链：每个节点一个圆点 + 竖线连到下一个，窄栏里比横排箭头清楚得多，
+   而且关数多（EX 1~8 普通+突袭 = 16 个节点）也不会横向溢出。
+   颜色只用变量：--ok / --bad / --amber（主题层会按深浅色各给一套）。 */
+.chat-steps {
+  flex: 0 0 auto;
+  max-height: 46%;
+  overflow-y: auto;
+  position: relative;         /* 节点用 offsetTop 算滚动位置，得有个定位祖先 */
+  padding: 9px 12px 10px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(var(--tint), 0.012);
+}
+.chat-steps-empty {
+  font-size: 11px; color: var(--text-3); line-height: 1.7;
+}
+.steps-head {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 7px; font-size: 10.5px; color: var(--text-2);
+}
+.steps-head b {
+  font-size: 11px; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.steps-flag {
+  flex: 0 0 auto; padding: 1px 6px; border-radius: 99px;
+  font-size: 9.5px; line-height: 1.5;
+  border: 1px solid rgba(var(--tint), 0.14); color: var(--text-3);
+}
+.steps-flag.ok { color: var(--ok); border-color: rgba(var(--ok-rgb), 0.42);
+  background: rgba(var(--ok-rgb), 0.1); }
+.steps-flag.fail { color: var(--bad); border-color: rgba(var(--bad-rgb), 0.42);
+  background: rgba(var(--bad-rgb), 0.1); }
+.steps-count {
+  margin-left: auto; font-family: var(--mono); font-size: 10px;
+  color: var(--text-3);
+}
+.step { position: relative; display: flex; gap: 8px; padding-bottom: 8px; }
+.step:last-child { padding-bottom: 0; }
+/* 连接线放在圆点下面，把自己和下一个圆点连起来；颜色跟**自己**的状态走，
+   这样「绿一段、红一段」能一眼看出从哪一步开始翻车 */
+.step::before {
+  content: ""; position: absolute; left: 5px; top: 11px; bottom: 0;
+  width: 1.5px; border-radius: 2px;
+  background: rgba(var(--tint), 0.14);
+}
+.step:last-child::before { display: none; }
+.step[data-st="ok"]::before { background: rgba(var(--ok-rgb), 0.55); }
+.step[data-st="fail"]::before { background: rgba(var(--bad-rgb), 0.55); }
+.step-dot {
+  flex: 0 0 11px; width: 11px; height: 11px; margin-top: 2px;
+  border-radius: 50%; border: 1.5px solid rgba(var(--tint), 0.22);
+  background: var(--bg-soft); position: relative; z-index: 1;
+  transition: background 0.16s, border-color 0.16s;
+}
+.step[data-st="ok"] .step-dot { border-color: var(--ok); background: var(--ok); }
+.step[data-st="fail"] .step-dot { border-color: var(--bad); background: var(--bad); }
+.step[data-st="run"] .step-dot {
+  border-color: var(--amber); background: rgba(245, 185, 85, 0.22);
+  animation: step-pulse 1.15s ease-in-out infinite;
+}
+.step[data-st="skip"] .step-dot { border-style: dashed; }
+@keyframes step-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 185, 85, 0.35); }
+  50% { box-shadow: 0 0 0 3.5px rgba(245, 185, 85, 0); }
+}
+.step-body { min-width: 0; flex: 1 1 auto; }
+.step-label {
+  font-size: 11px; line-height: 1.5; color: var(--text-2);
+  word-break: break-all;
+}
+.step[data-st="ok"] .step-label { color: var(--text); }
+.step[data-st="fail"] .step-label { color: var(--bad); }
+.step[data-st="run"] .step-label { color: var(--text); font-weight: 600; }
+.step-detail {
+  font-size: 10px; line-height: 1.5; color: var(--text-3);
+  word-break: break-all;
+}
+.step[data-st="fail"] .step-detail { color: rgba(var(--bad-rgb), 0.85); }
 .chat-side-empty {
   font-size: 11px; color: var(--text-3); line-height: 1.7; padding-top: 4px;
 }
@@ -2845,7 +2932,7 @@ body.drawer-open .basket-fab { opacity: 0; pointer-events: none; transform: scal
 }
 .st-pick { font-size: 12.5px; margin-bottom: 6px; }
 .st-pick b { color: var(--text); }
-.st-bad { color: #e5697a; }
+.st-bad { color: var(--bad); }
 .st-dim { font-size: 11px; color: var(--text-3); margin: 7px 0 3px; }
 .st-args {
   margin: 0; padding: 7px 9px; border-radius: 8px; font-size: 11.5px;
@@ -2876,8 +2963,8 @@ body.drawer-open .basket-fab { opacity: 0; pointer-events: none; transform: scal
   font-size: 10.5px; line-height: 1.55; color: var(--text-2);
   word-break: break-all; white-space: pre-wrap;
 }
-#chat-side-log > div.err { color: #e5697a; }
-#chat-side-log > div.ok { color: #62bd87; }
+#chat-side-log > div.err { color: var(--bad); }
+#chat-side-log > div.ok { color: var(--ok); }
 .chat-head {
   display: flex; align-items: center; gap: 10px;
   padding: 12px 14px 11px 16px;
@@ -3112,7 +3199,9 @@ body.drawer-open .basket-fab { opacity: 0; pointer-events: none; transform: scal
 }
 @media (max-width: 860px) {
   .chat-mod { grid-template-columns: 1fr; }
-  .chat-side { border-left: none; border-top: 1px solid var(--line); max-height: 180px; }
+  /* 860 以下右栏挪到下面：加链路图后 180px 太挤，给到 280px */
+  .chat-side { border-left: none; border-top: 1px solid var(--line); max-height: 280px; }
+  .chat-steps { max-height: 40%; }
 }
 
 /* 跑机状态：MAA 现在跑到哪（M2/M3 的可视化，挂在侧栏状态灯下面） */

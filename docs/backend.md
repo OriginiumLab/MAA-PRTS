@@ -3131,3 +3131,56 @@ NOTICE 明确写了「不在 MIT 授权范围、仅限个人本机娱乐」。�
 
 CDK 的存法和内置助手的 `agent.key` 完全一致：`vault.protect()` → 
 `config/mirror.key`，`settings.json` 里一个字都不留，所以用户贴配置也不会漏。
+
+## 任务链路图（进度节点，2026-12-12）
+
+用户原话：「agent 看不见任务进度，右上角日志上方腾一块专门显示，唤醒 / 导航 /
+挂关卡都用链路图显示，通过的绿色、出错的红色」。
+
+**为什么由后端打点。** 日志是给人读的流水账，「跑到第几关、哪一步炸了」这种
+结构信息以前只能靠人一行行读；让前端正则去扒「导航完成 / ✓ DS-EX-1 完成」更
+脆——日志随时会改措辞，改一句链路就断。所以在关键节点主动打点，前端只负责画。
+
+**`tasks.py`**：
+
+- `tasks.step(tid, key, label=None, status='run', detail='')`：**幂等**——同一个
+  `key` 只更新状态/文案，不重复插节点，所以可以「先铺成灰的（pending），跑到
+  哪染到哪」。
+- 状态：`pending`（还没跑到）/ `run`（进行中）/ `ok` / `fail` / `skip`。
+- `tid` 为空时静默返回，同步调用、冒烟里直接跑 skill 都不用到处判空。
+- `tasks.step_factory(tid)`：跑机层拿着它打点，不用到处传 tid。
+- 节点存在任务的 `steps` 里，`_PUBLIC` 带出去（复制一份，`json.dumps` 和
+  `step()` 在两个线程里同时碰这份 list）；**每次给全量**（几十个 dict，比日志
+  小得多），前端照着重画。
+- `finish(error=...)` 会把**最后一个还是 `run` 的节点染红**并写上错误首行：
+  skill 里没来得及收尾的失败（预检直接抛「一关都打不了」）也能在图上看出败在
+  哪一步。
+- 节点上限 400（几百关的扫图），超了砍掉中间段，首节点和最近的留着。
+
+**`maaplan.py` 打点（真机那半段）**：
+
+| key | 什么时候 | 谁打 |
+|---|---|---|
+| `engine` | 连接模拟器 run → ok（detail 是地址） | `run_core` |
+| `wake` | 「开始唤醒」链开始前 run、`_wait_chain` 成功后 ok（detail「已切到 5505」） | `run_core` |
+| `nav:<关卡>` | 每次 `_navigate`（`_nav_step` 包一层），失败 detail 写原因 | `run_core` / `_run_tail` / `_retry_failed` |
+| `st:<CODE>:normal` / `:raid` | 开跑前按作业集顺序铺成 pending；`CopilotListLoadTaskFileSuccess` 时上一关 ok、这一关 run；`_mark_fail` 时 fail | `_planned_steps` + `_on_core_event` |
+| `settle` | 收尾（skill_fight / skill_sweep 打） | `skills.py` |
+
+**同一关的普通和突袭是两个节点**（`_stage_key` 带 variant），排的是两条作业、
+两趟战力，合成一个节点看不出「普通过了、突袭翻车」。标签只在**这关真有普通+
+突袭两档**时才带「· 普通 / · 突袭」（`_stage_label(both=)`），主线关不额外加噪音。
+
+**最后一关的绿是补出来的**：MaaCore 打完最后一关不会再发「换作业」，所以
+`_settle_steps()` 在 `run_core` 返回前收尾——用户按了停止 → `skip`；超时 →
+`fail`；`still` 里还有这一关 → `fail`（原因取 `stages_failed`）；否则 `ok`。
+不补的话右栏会永远留一个转圈的节点。
+
+**散点关卡（`run_scatter`）**走另一条路：一关一个 Copilot，没有「换作业」事件，
+所以逐关自己打点——`点不进 / 地图上没这关 / 不是散点写法` 记 `skip`，
+`AsstStart 返回失败 / MAA 不接受这份作业 / 跑满 N 秒 / 任务被中止` 记 `fail`，
+打完记 `ok`。
+
+**故意跳过要写清楚**：`noSwitch`（用户说不用切号）、`assumeStageList`（直跑，
+界面已在关卡列表）都不跑那一步，但会补一个 `skip` 节点说明「按用户要求」——
+链上少一段跟「程序漏了唤醒」在界面上长得一样，必须能区分。
