@@ -99,9 +99,27 @@ const server = http.createServer(async (req, res) => {
       if (await busy()) return sendJson(res, 409, { error: '速刷任务已在运行' });
       const body = await readBody(req);
       const { device, options } = buildOptions(body);
+      // 「开始」是新开一局，但策略刻章的胜场是永久进度：把检查点里的 progress
+      // 带上，只把 match.round 置空（不接管上一局）。否则每次开始都从 0 重新
+      // 逐张点开策略详情核实 30 个策略，选策略页的 60 秒倒计时根本不够用。
+      let resume;
+      try {
+        if (fs.existsSync(CHECKPOINT_FILE)) {
+          const raw = JSON.parse(await readFile(CHECKPOINT_FILE, 'utf8'));
+          const ck = raw.checkpoint ?? raw;
+          if (ck && ck.match) {
+            resume = {
+              version: 1,
+              matches: 0,
+              progress: ck.progress ?? {},
+              match: { ...ck.match, round: null, readyRound: null, strategy: null, selectedId: null },
+            };
+          }
+        }
+      } catch {}
       const taskId = `prts-${Date.now()}`;
       service
-        .start({ taskId, device, options })
+        .start({ taskId, device, options, resume })
         .then((r) => { pushDiag('farm.finished', r ?? {}); log('速刷结束:', JSON.stringify(r ?? {}).slice(0, 300)); })
         .catch((e) => { pushDiag('farm.error', { error: String(e?.message ?? e) }); log('速刷出错:', e?.message ?? e); });
       sendJson(res, 200, { ok: true, taskId });

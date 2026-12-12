@@ -186,6 +186,60 @@
       "why": "兜底：setUnitName 遇到名字不在干员表时直接抛「未知干员」中止整个任务，但已被识别成召唤物/装置（auxiliary/item）的格子本来就不该参与名称核对。改为：这种情况只记一行 [fix] 日志、写入名字后返回，不再抛错；普通干员格上出现不认识的名字仍然照旧抛错（保留 OCR 误读的保护）。",
       "find": "X&&!F.has(Ct(X)))throw new Error(`\\u672A\\u77E5\\u5E72\\u5458 ${X}`);",
       "replace": "X&&!F.has(Ct(X))){if(pe.auxiliary||pe.item){console.error(`[fix] ${_||\"?\"} 召唤物 ${X} 不在干员表，跳过名称核对`),pe.name=X;return pe}throw new Error(`\\u672A\\u77E5\\u5E72\\u5458 ${X}`)}"
+    },
+    {
+      "id": "strategy-icon-crop-offset-v1111",
+      "why": "新版卡片图标相对旧模板整体偏上偏右：按核心 Ul 给出的格子坐标直接裁 130×130，实测 12 张卡里有 4-7 张相关系数 0.55-0.79（低于 0.8 阈值）→ known 只有一半。裁切左移 2px、下移 4px 后同一帧 12/12 全部 ≥0.81 且 id 正确（离屏诊断帧实测）。模板加载走 t=0，不打偏移，只有实拍格子（t=0.02）平移。",
+      "find": "left:Math.round(n.x+n.size*t+25*e),top:Math.round(n.y+n.size*t+30*e)",
+      "replace": "left:Math.round(n.x+n.size*t+25*e-(t?2:0)),top:Math.round(n.y+n.size*t+30*e+(t?4:0))"
+    },
+    {
+      "id": "strategy-detail-name-trust-v1111",
+      "why": "详情页名字与卡 id 对不上时（旧逻辑直接跳过该卡），只要详情确实从上一张换成了新的，就以详情名字为准——卡 id 只是模板匹配，详情是游戏真名；否则一个错 id 会让对应策略永远刷不到。",
+      "find": "Re&&(Ce.id?Re.id===Ce.id:Re.id!==ce)",
+      "replace": "Re&&(Re.id!==ce||Ce.id===Re.id)"
+    },
+    {
+      "id": "strategy-scroll-fingerprint-v1111",
+      "why": "策略列表到底后滚动是空拖，原逻辑用「认不出的卡按像素哈希」组成指纹，卡面有动画（扫描线/发光）→ 每帧指纹都变 → W===Q 永远不成立，会在列表底部空拖到 40 次上限（实测 p0→p39，白等 45 秒），加上回滚重扫超过选择页 60 秒倒计时 → 游戏自动选策略，核心报「策略选择页面已离开」。指纹改为只用卡 id（认不出记 ?）：滚屏时可见卡集合变；到底后集合不变 → 立刻 break。",
+      "find": "const W=G.map(ce=>ce.id??ce.pixels.map(Re=>Math.round(Re*20)).join(\",\")).join(\"|\"),",
+      "replace": "const W=G.map(ce=>ce.id??\"?\").join(\"|\"),"
+    },
+    {
+      "id": "strategy-column-dedupe-v1111",
+      "why": "Ul 的列位置偶尔会出两个贴得很近的候选（实测 980 和 995，同一张卡的两条边），两列都会通过方框校验 → 每屏多出一张「重复卡」，id 多半认不出 → 每屏多开一次详情（约 2 秒）。把间距 <100px 的列合并掉，12 屏就能省 20 多秒，正好卡在选策略页 60 秒倒计时里。",
+      "find": "const h=r.filter(m=>m.length>=Math.min(2,c.length)).map(m=>Math.round(m.reduce((a,w)=>a+w)/m.length)).sort((m,a)=>m-a),",
+      "replace": "const h=r.filter(m=>m.length>=Math.min(2,c.length)).map(m=>Math.round(m.reduce((a,w)=>a+w)/m.length)).sort((m,a)=>m-a).filter((v,i,arr)=>i===0||v-arr[i-1]>100),"
+    },
+    {
+      "id": "strategy-keep-tried-v1111",
+      "why": "扫到底回滚重扫时原来清空 Nu（本遍已试过的卡），第二遍会把同样的外池卡再开一遍详情（名称对不上→跳过），白白烧掉 10-20 秒。保留 Nu 后第二遍只检查没试过的卡，整轮扫描能压进倒计时。",
+      "find": "if(de===0){Nu.length=0,Ie(",
+      "replace": "if(de===0){Ie("
+    },
+    {
+      "id": "strategy-scroll-step-v1111",
+      "why": "实测复奏(band_bonus)、焰尾(band_kazimier)确实在选策略列表里，模板匹配能到 0.95/0.86，但核心扫描从没把它们选为目标。根因：核心的滚动一步约 2 行（且带甩动），而 Ul 对卡片边框的识别在视口顶部渐隐区失效——复奏就在「盟约型策略」标题上方那条 2 张卡的残行里，只在别的屏的顶部露脸，永远认不出。步长减到 ~1.5 行、拖慢到 1.1 秒（release 速度低、不甩），相邻两屏重叠 ≥1.5 行，每张卡都能在屏幕中部被完整扫到。",
+      "find": "Math.min(560,je-300)",
+      "replace": "Math.min(300,je-300)"
+    },
+    {
+      "id": "strategy-scroll-slow-v1111",
+      "why": "同上：把滚动拖拽从 14×30ms 放慢到 16×70ms，降低松手速度，避免列表惯性甩动跳行。",
+      "find": "e.drag(Be,950,Be,950-ze,{steps:14,stepMs:30,hold:500})",
+      "replace": "e.drag(Be,950,Be,950-ze,{steps:16,stepMs:70,hold:500})"
+    },
+    {
+      "id": "strategy-list-end-graceful-v1111",
+      "why": "策略列表扫到底并回滚重扫后仍找不到候选时，原来直接抛错中止整个任务（9731 反复「已到策略列表末尾且回滚重扫后仍未能找到可用策略」）。实测列表里能刷的策略都已 6 次，剩下 5 个（信仰搅拌机/追随者们/复奏/洛洛/焰尾）在列表里根本找不到——很可能本期未开放或改名。medal 目标下改成：记一条消息列出没找到的策略，置 completed 正常收尾（进度保存在检查点，以后开放了再跑会继续）；指定策略/叠层目标保持原来的抛错。",
+      "find": ";throw uu(Y),new Error(Y)}",
+      "replace": ";if(!ru()&&!C){const _miss=f.filter(x=>(r.progress[x.id]??0)<vu()).map(x=>x.name);H(\"策略列表已到底并回滚重扫两遍，仍有 \"+_miss.length+\" 个策略没找到（\"+_miss.join(\"、\")+\"）：可能是本期未开放或改名，本次速刷到此为止\"),r.status=\"completed\";return}throw uu(Y),new Error(Y)}"
+    },
+    {
+      "id": "strategy-any-listed-v1111",
+      "why": "用户口径（2026-12-04）：不按极速/标准池过滤——选策略页里出现的、刻章没满的就要刷。原来 f 按模式取 available/!available 子集，导致标准模拟下大量「极速可用」但没刷的卡被当成外池跳过。改成 f=全部策略：配合徽章过滤（有黄/彩标=已满跳过、没标=点开核实后选中），任何在列表里出现且没满的策略都会刷；total/completed 也按全部策略统计，扫完仍找不到的走 strategy-list-end-graceful 收尾。",
+      "find": "f=o(Z.mode)",
+      "replace": "f=i.strategies.slice()"
     }
   ]
 }
