@@ -607,6 +607,8 @@ def skill_wakeup(params, log, tid=None):
             r = None
         if r:
             log('%s，这次不唤醒（省一次客户端重启）' % r.get('detail'))
+            tasks.step(tid, 'wake', '唤醒 / 切号', 'skip',
+                       '%s（没重启客户端）' % (r.get('detail') or '已在主界面'))
             return {'ok': True, 'how': r['how'], 'account': file,
                     'detail': r.get('detail')}
 
@@ -635,9 +637,11 @@ def skill_wakeup(params, log, tid=None):
     if stagenav.at_home(t) and not stagenav.on_login_page(t) \
             and not stagenav.in_story_page(t) and not stagenav.in_story_dialog(t):
         log('已经在主界面，不用唤醒')
+        tasks.step(tid, 'wake', '唤醒 / 切号', 'skip', '已在主界面')
         return {'ok': True, 'how': 'already-home', 'account': file}
     if not t.restart_app(log):
         raise RuntimeError('唤醒失败：重启后没回到主界面（看日志排查）')
+    tasks.step(tid, 'wake', '唤醒 / 切号', 'ok', '重启客户端回主界面')
     return {'ok': True, 'how': 'adb-restart', 'account': file}
 
 
@@ -716,7 +720,12 @@ def skill_navigate(params, log, tid=None):
     if not _ensure_game(t, log, tid, file):
         raise RuntimeError('游戏没在跑，自动唤醒也没起来（看上面的唤醒日志）——'
                            '手动开一下客户端或检查模拟器，再让我导航')
+    # 链路图：导航是最容易「点半天点不到位」的一步，成败都要留在图上
+    _nkey = 'nav:%s' % str(stage).upper()
+    tasks.step(tid, _nkey, '导航 · %s' % stage, 'run')
     ok, why = stagenav.goto_stage_list(t, stage, log)
+    tasks.step(tid, _nkey, None, 'ok' if ok else 'fail',
+               '' if ok else str(why or '导航没到位')[:60])
     if not ok:
         raise RuntimeError('导航失败：%s' % why)
     out = {'ok': True, 'stage': stage, 'input': raw, 'why': why}
@@ -875,15 +884,15 @@ def _select_ops(stages, file, log, raid='auto', wants=None, fixed=None,
     干员」的作业，MAA 编队阶段就失败，用户只看到「跑了 8 分钟 0/1」。
     现在优先 ready（可直接抄）→ borrow（借一人）→ 其它，并如实告警。
 
-    **默认每关只排真正要打的那一档**（2026-11-19 用户实测口径）：
+    **默认每关只排真正要打的那一档**：
 
-    - ``raid='auto'``（默认，等同 normal）→ **只排普通**。突袭必须先通关
-      普通才解锁，首次打某关排突袭大概率点不进去；用户没明说要突袭就别替
-      他升级（2026-11-23 事故：说「普通 1 到 5」实际全排了突袭）
-      （asst.log 01:42 实证），不需要前面垫一条普通。以前排「普通 → 突袭」
-      两条，用户看到的就是「又从头打了一遍普通 EX-1」，白烧一次理智。
-    - ``raid='both'`` → 普通 + 突袭两条（普通还没通关、要一次打通时用）。
-    - ``raid=False`` / ``'normal'`` → 只排普通（刷材料、不打突袭）。
+    - ``raid='auto'``（默认）：活动 **EX / S 关排普通+突袭**（2026-12-10 用户
+      口径：这两档突袭必打，首通奖励都在突袭那档，漏了白丢）；其余关卡只排
+      普通。突袭本来要先通关普通才解锁，所以 both 的顺序一定是普通在前。
+    - ``raid='both'`` → 所有关都普通 + 突袭两条。
+    - ``raid=False`` / ``'normal'`` → 只排普通（用户明说普通 / 刷材料）。
+      说了普通就绝不能升成突袭（2026-11-23 事故：说「普通 1 到 5」实际全排了突袭）。
+    - ``raid='raid'`` → 只排突袭。
     - 单关可以用 ``stages=['SV-EX-1@raid', 'SV-EX-6@both']`` 覆盖全局（见
       ``_parse_stages``）。
 
@@ -910,15 +919,14 @@ def _select_ops(stages, file, log, raid='auto', wants=None, fixed=None,
     if isinstance(raid, bool):
         gw = 'both' if raid else 'normal'
     else:
-        # ``auto``（没指定）**只打普通**，不再自动升级成突袭。
-        # 2026-11-23 事故：用户说「帮我挂 OS-S 关 1 到 5 普通」，助手没传
-        # raid，走到了 auto→raid，5 关全排成突袭——第二关还因为突袭作业要
-        # 「圣聆初雪」编队失败卡了 20 分钟。而且突袭本来就要先通关普通才解
-        # 锁，首次打某关排突袭大概率点不进去。
-        # 要打突袭必须明说：raid='raid' / 逐关 @raid；两档都要 -> 'both'。
+        # ``auto``（没指定）先按普通，活动 EX / S 关在循环里再升成 both
+        # （2026-12-10：这两档突袭必打）。其余关卡保持「只打普通」——
+        # 2026-11-23 事故的教训：用户没明说要突袭就别替所有关都升级。
         gw = {'auto': 'normal', 'raid': 'raid', 'true': 'both', 'both': 'both',
               'normal': 'normal', 'false': 'normal', '0': 'normal',
               'no': 'normal'}.get(str(raid).strip().lower(), 'normal')
+    # 没明说难度（'' / None / 'auto'）：下面活动 EX / S 关要升成 both
+    auto_mode = str(raid).strip().lower() in ('', 'auto', 'none')
     wants = {str(k).upper(): v for k, v in (wants or {}).items()}
     fixed = {str(k).upper(): int(v) for k, v in (fixed or {}).items() if v}
     prereq = {str(k).upper() for k in (prereq or ()) if k}
@@ -1025,6 +1033,13 @@ def _select_ops(stages, file, log, raid='auto', wants=None, fixed=None,
         st_info = (raid_row or normal_row or {}).get('stage') or {}
         mainline = st_info.get('difficulty') in ('easy', 'tough', 'risky')
         want = wants.get(st.upper()) or gw
+        # 2026-12-10 用户口径：**新活动的 EX / S 关突袭是必打的**（首通奖励
+        # 都在突袭那档），所以没明说难度（raid='auto'）时这两档排「普通+突袭」，
+        # 不再只排普通。用户明说「普通」（raid='normal'）仍然只排普通——
+        # 2026-11-23 事故的教训不变：说了普通就绝不能升成突袭。
+        if (want == 'normal' and auto_mode
+                and stageplan.kind_of(st) in ('ex', 's')):
+            want = 'both'
         # 补进来的前置关只为「打通解锁下一关」，打突袭是白白多烧一倍理智
         # （2026-11-19 用户实测：只点了 S-3/S-4，S-1、S-2 也按突袭打了一遍）
         if st.upper() in prereq and st.upper() not in wants:
@@ -1155,6 +1170,23 @@ def _pad_chain(stages, mode, log):
     return pre, added
 
 
+def _copilot_opts(params):
+    """抄作业的四个开关：``formation`` / ``support`` / ``sanityPotion`` / ``addTrust``
+
+    两种传法都要认：助手走 ``skill_fight`` 是**扁平传参**（键在顶层），直连 API
+    那边可能给 ``copilot`` 子字典。不并的话「用户明确说不要补低信赖干员」传了
+    也不生效——和 2026-11-23「说了突袭却排普通」是同一类坑。
+
+    默认值不在这里定（``maaplan._copilot_params`` 兜底为全开）：这里只负责
+    「显式传了的要能进去」。
+    """
+    cop = dict(params.get('copilot') or {})
+    for k in ('formation', 'support', 'sanityPotion', 'addTrust'):
+        if k in params and k not in cop:
+            cop[k] = params[k]
+    return cop
+
+
 def _warn_maa_res(rows, maa_dir, log):
     """挂作业集**之前**提醒：MAA 资源旧版时这几关会被整条拒收
 
@@ -1283,8 +1315,9 @@ def skill_fight(params, log, tid=None):
     直接跑 / 我已经在关卡列表」时才直跑：传 ``assumeStageList`` / ``noSwitch``
     / ``noNav``，或 ``wakeup=false``。
 
-    **突袭（raid）**：``raid='auto'``（默认）**只打普通**；``raid='raid'`` 只
-    打突袭；``raid='both'`` 普通+突袭两条（还没通关、要一次打通用）。
+    **突袭（raid）**：``raid='auto'``（默认）时活动 **EX / S 关排普通+突袭**
+    （2026-12-10 用户口径：这两档突袭必打，首通奖励都在突袭那档），其余关卡
+    只打普通；``raid='raid'`` 只打突袭；``raid='both'`` 普通+突袭两条。
     **用户说「普通」就一定是普通**，程序不许替他升级到突袭（2026-11-23 用户
     报障：说「S 关 1 到 5 普通」，实际全排成突袭）。
     单关可以写 ``stages=['SV-EX-1@raid', 'SV-EX-6@both']`` 逐关覆盖。
@@ -1293,6 +1326,9 @@ def skill_fight(params, log, tid=None):
     stages, wants = _parse_stages(params.get('stages'))
     if not stages:
         raise ValueError('缺 stages（要打哪些关）')
+    # 链路图第一节点：预检 + 挑作业要跑好几秒到十几秒（要连作业站），不给
+    # 个节点用户会以为「点了没反应」（2026-12-12 右栏任务进度）
+    tasks.step(tid, 'plan', '排计划（识别关卡 / 预检练度）', 'run')
     # 用户点名某份作业（「用 41624 那份」「换成令的单核」）时钉住作业 id。
     # 以前没有这个入口，助手只能重新搜，排序总是回到同一份（评分最高的），
     # 用户就看到「换作业没生效，还是同一份」。
@@ -1321,7 +1357,7 @@ def skill_fight(params, log, tid=None):
         raise ValueError('mode 只能是 copy / fight')
     tail = (params.get('accountName') or params.get('tail')
             or _account_name_tail(file) or '').strip()
-    cop = params.get('copilot') or {}
+    cop = _copilot_opts(params)
     # **默认走「开始唤醒 + 切号 → 导航 → 开打」全套**（2026-12-02 用户口径）：
     # 「用户指定了账号（单账号、多账号都算），也需要运行 MAA 的自动唤醒 + 切号
     # 名称，进入主页；如果用户指定不需要切号，则可以不开启自动唤醒」。
@@ -1458,6 +1494,9 @@ def skill_fight(params, log, tid=None):
             'formation': cop.get('formation', True),        # 自动编队
             'support': cop.get('support', True),            # 借助战（缺人时借）
             'sanityPotion': cop.get('sanityPotion', True),  # 理智不够吃药
+            # 补充低信赖干员：默认开（2026-12-10 用户口径，有用户要靠它刷信赖），
+            # 只有用户明确说不要才传 addTrust=false
+            'addTrust': cop.get('addTrust', True),
         },
     }, **_spec_kw(file))
     # 显式点名的档案优先于账号绑的那份
@@ -1531,11 +1570,20 @@ def skill_fight(params, log, tid=None):
         # 那 9 理智已经烧掉了），所以这里提前把风险说清楚，让人先去更新资源。
         # 2026-12-09 用户报的就是这个：MAA 资源停在 12-02，DS-EX-1~8 全被拒。
         _warn_maa_res(rows, spec.get('maaDir') or '', log)
+    # 计划定稿：几关、几趟（普通+突袭算两趟）。链路图上的「排计划」到这里收绿，
+    # 后面唤醒 / 导航 / 逐关由跑机层打点（见 maaplan._planned_steps）。
+    _rows = spec.get('copilotList') or []
+    tasks.step(tid, 'plan', None, 'ok',
+               '%d 关 / %d 趟' % (len(stages), len(_rows) or len(stages)))
     if with_nav:
         log('带唤醒+导航的全套流程')
     else:
         log('直跑模式：不唤醒不导航，从当前界面直接接手'
             '（要全套流程就说「带唤醒」）')
+        tasks.step(tid, 'wake', '唤醒 / 切号', 'skip', '直跑模式，不唤醒')
+        tasks.step(tid, 'nav', '导航', 'skip', '直跑模式，界面已在关卡列表')
+    if with_nav and no_switch:
+        tasks.step(tid, 'wake', '唤醒 / 切号', 'skip', '按用户要求不切号')
     if tail:
         log('切号名：%s' % tail)
     else:
@@ -1639,6 +1687,16 @@ def skill_fight(params, log, tid=None):
         log('本轮没正常结束：%s'
             % ((r or {}).get('error') or (r or {}).get('failed_why')
                or '看上面的报错')[:120])
+    # 链路图收尾节点：一句话交代这轮到底成没成（右栏最后那个节点）
+    if user_stop:
+        tasks.step(tid, 'settle', '收尾结算', 'skip',
+                   '你按了停止，跑到 %d 关' % len(trail))
+    elif ok_chain and not got_bad:
+        tasks.step(tid, 'settle', '收尾结算', 'ok', '全部跑完（%d 关）' % len(trail))
+    else:
+        tasks.step(tid, 'settle', '收尾结算', 'fail',
+                   (failed and ('卡在 %s' % failed))
+                   or ('翻车 %d 关' % len(got_bad)) or '任务链报错')
     # 实际排下去的难度（逐关）。助手回复里说到难度**只能引用这个**：以前它
     # 照着「EX 关默认突袭」那句描述回话，排进去的却是普通，用户以为是程序坏了。
     diff = {}
@@ -2247,8 +2305,15 @@ _SWEEP_TIER_CN = {'base': '普通关', 'ex': 'EX 关', 's': 'S 关',
                   'mo': 'MO 关', 'f': 'F 关'}
 
 
-def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=False):
-    """活动 → 分段计划：普通关 / EX 普通 / EX 突袭 / S 关 …
+def _stage_no(code):
+    """``DS-EX-8`` / ``OF-EX1`` → 尾部编号；认不出返回 0（排序用）"""
+    m = re.search(r'(\d+)\s*$', str(code or ''))
+    return int(m.group(1)) if m else 0
+
+
+def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=True,
+                    reprint_done=False):
+    """活动 → 分段计划：普通关 / EX 普通+突袭 / S 普通+突袭 …
 
     为什么要分段（用户 2026-11-19 需求 4：「挂完普通导航到突袭，再挂突袭的
     作业集合，再导航到 S，再挂 S 关卡」）：EX 和 S 是活动地图里不同的分区，
@@ -2256,11 +2321,20 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=False):
     关卡」（见 ``_run_fight_batch`` 的注释）。同一段内换难度（普通 ↔ 突袭）
     不用重导航——MaaCore 拿到 ``is_raid=true`` 自己点「切换突袭难度」。
 
-    ``s_raid`` 默认关：**S 关突袭没有奖励**（用户 2026-11-23：「太变态了，
-    刷那个没有奖励」），以前 raid='raid' 会把 S 段一起排成突袭，等于白烧
-    理智。要 S 突袭必须显式传 s_raid=True。
+    **2026-12-10 用户口径（覆盖 2026-11-23 的旧口径）**：
+
+    - 新活动的 EX / S 关，**突袭都是必打的**——首通奖励都在突袭那档，漏了
+      就白丢。所以 S 段默认也排普通+突袭（``s_raid=True``）；只有用户明确
+      说「S 不要突袭 / 只要普通」才传 ``s_raid=False``。
+    - 复刻活动：``reprint_done=True``（用户说去年打过了）→ **只补最后一关
+      EX 的突袭**（首通奖励只剩它），普通关 / 其他 EX 关 / S 关都不排。
+      ``reprint_done=False``（去年没打过，或这是新活动）= 和新活动一样全套。
+
+    ``raid='both'`` 时 EX 不再拆「8 关普通一段 + 8 关突袭一段」，而是**合成
+    一段、按关卡交错**（EX-1 普 → EX-1 突 → EX-2 普 …）：两档的编队阵容
+    常常一模一样，先全普通再全突袭等于把同一套编队来回重做一遍。
     """
-    from . import resources
+    from . import eventnav, resources
     res = resources.resolve(keyword)
     stages = [s for s in (res.get('stages') or []) if not s.get('story')]
     if not stages:
@@ -2269,6 +2343,29 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=False):
     groups = {}
     for s in stages:
         groups.setdefault(stageplan.kind_of(s.get('code')), []).append(s)
+    title = res.get('title') or keyword
+
+    # ---- 复刻活动：去年打过 → 只补最后一关 EX 的突袭 ----
+    # 复刻标记有两处来源（同一份事实，别在别处再造一个）：
+    #   · 导航条目的 ``reprint``（要能挂就必须标导航，主路径）
+    #   · ``resources.RERUN_ACTS``（包里没有「是不是复刻」字段，只能按 id 记）
+    prefix = eventnav.prefix_of(stages[0].get('code'))
+    ent = eventnav.ENTRIES.get(prefix) or {}
+    reprint = bool(ent.get('reprint')) or prefix in resources.RERUN_ACTS
+    if reprint_done:
+        if not reprint:
+            log('「%s」不是复刻活动，「去年打过」按不适用处理：照新活动全套排'
+                % title)
+        else:
+            exs = groups.get('ex') or []
+            if not exs:
+                raise ValueError('「%s」没有 EX 关，没法只补最后一关突袭' % title)
+            last = max(exs, key=lambda s: _stage_no(s.get('code')))
+            log('复刻活动：去年打过 → 只补 %s 的突袭（普通关、其它 EX 关、'
+                'S 关都不排）' % last['code'])
+            return ([{'name': last['code'] + '·突袭', 'codes': [last['code']],
+                      'nav': last['code'], 'variant': 'raid'}], title)
+
     out = []
     for k in (tiers or ['base', 'ex', 's']):
         rows = groups.get(k) or []
@@ -2276,25 +2373,38 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=False):
             continue
         codes = [s['code'] for s in rows]
         label = _SWEEP_TIER_CN.get(k, k.upper())
-        if k == 'ex' and raid != 'normal':
-            if raid == 'both':
-                out.append({'name': label + '·普通', 'codes': codes,
-                            'nav': codes[0], 'variant': 'normal'})
-            out.append({'name': label + '·突袭', 'codes': codes,
-                        'nav': codes[0], 'variant': 'raid'})
-        else:
-            # 险地（15+ 章 #s）在 MaaCore 里就是 is_raid=true；活动 S 关的突袭
-            # 没奖励，只有显式 s_raid=True 才排
-            variant = 'raid' if (k == 's' and s_raid) else 'normal'
-            out.append({'name': label, 'codes': codes, 'nav': codes[0],
+        if k == 'ex':
+            if raid == 'normal':
+                out.append({'name': label, 'codes': codes, 'nav': codes[0],
+                            'variant': 'normal'})
+            elif raid == 'raid':
+                out.append({'name': label + '·突袭', 'codes': codes,
+                            'nav': codes[0], 'variant': 'raid'})
+            else:
+                # 同一关的普通 + 突袭连着打（先普通再突袭）：两档作业阵容
+                # 往往一样，``variant='both'`` 让 _select_ops 每关自己排两条。
+                out.append({'name': label + '·普通+突袭', 'codes': codes,
+                            'nav': codes[0], 'variant': 'both'})
+        elif k == 's':
+            # 2026-12-10：S 突袭必打（首通奖励在突袭那档）。只有用户明确
+            # 不要（s_raid=False）或整轮只要普通（raid='normal'）才不排。
+            if s_raid and raid != 'normal':
+                variant = 'raid' if raid == 'raid' else 'both'
+                name = label + ('·突袭' if variant == 'raid' else '·普通+突袭')
+            else:
+                variant, name = 'normal', label
+            out.append({'name': name, 'codes': codes, 'nav': codes[0],
                         'variant': variant})
-    return out, (res.get('title') or keyword)
+        else:
+            out.append({'name': label, 'codes': codes, 'nav': codes[0],
+                        'variant': 'normal'})
+    return out, title
 
 
 @skill("sweep", "一键扫图：普通→突袭→S 逐段导航挂机（失败自动换作业）",
        needs_game=True, aliases=("扫图",))
 def skill_sweep(params, log, tid=None):
-    """一键扫图：普通关 → EX 普通 → EX 突袭 → S 关，逐段导航 + 挂机
+    """一键扫图：普通关 → EX（每关普通+突袭连着打）→ S（普通+突袭）
 
     用户 2026-11-19 的期望 4：「skill 联动可以做到挂完普通导航到突袭，再挂
     突袭的作业集合，再导航到 S，再挂 S 关卡」。三件事这里一起做掉：
@@ -2303,13 +2413,20 @@ def skill_sweep(params, log, tid=None):
     2. **逐段作业池**：每关多挑几份，翻车自动换一份重挂该关，已成功的关不重打
     3. **逐关播报**：``✔ X 战斗成功`` / ``✘ X 翻车：原因``，最后一段结算
 
-    段落可以用 ``tiers`` 挑（base / ex / s / mo / f），``raid`` 控制 EX 段：
+    段落可以用 ``tiers`` 挑（base / ex / s / mo / f），``raid`` 控制 EX / S 段：
     ``both``（默认，普通 + 突袭）/ ``raid``（只突袭）/ ``normal``（只普通）。
-    **S 段永远是普通**——活动 S 突袭没有奖励，要排得显式传 ``sRaid=true``。
+
+    **S 段默认也打突袭**（2026-12-10 用户口径：新活动 EX / S 的突袭必打，
+    首通奖励都在那档）；只有用户明说「S 不要突袭」才传 ``sRaid=false``。
+
+    **复刻活动**（导航标了 ``reprint``）：用户说去年打过 → 传
+    ``reprintDone=true``，只补最后一关 EX 的突袭（奖励只剩它）；去年没打过
+    → 不传，和新活动一样全套。
     """
     raw = (params.get('stage') or params.get('keyword') or '').strip()
     if not raw:
         raise ValueError('缺 stage（活动名或代号前缀，如 覆潮之下 / SV）')
+    tasks.step(tid, 'plan', '识别活动 / 分段', 'run')
     file = _account_file(params.get('account') or '')
     d = _maa_dir_of(file)
     tiers = params.get('tiers')
@@ -2318,10 +2435,13 @@ def skill_sweep(params, log, tid=None):
                  if x.strip()]
     segs, title = _sweep_segments(raw, log, tiers=tiers,
                                   raid=str(params.get('raid') or 'both'),
-                                  s_raid=bool(params.get('sRaid')))
+                                  s_raid=_flag(params.get('sRaid'), True),
+                                  reprint_done=_flag(params.get('reprintDone')))
     if not segs:
         raise ValueError('「%s」里没有可挂的关卡' % title)
     log('扫图计划（%s）：%d 段' % (title, len(segs)))
+    tasks.step(tid, 'plan', '识别活动 / 分段', 'ok',
+               '%s · %d 段' % (title, len(segs)))
     for i, seg in enumerate(segs, 1):
         more = (' 等 %d 关' % len(seg['codes']) if len(seg['codes']) > 8 else '')
         log('  %d) %s：%s%s' % (i, seg['name'],
@@ -2347,21 +2467,27 @@ def skill_sweep(params, log, tid=None):
             log('用户按了停止，剩下的 %d 段不跑了' % (len(segs) - i + 1))
             break
         want = {c.upper(): seg['variant'] for c in seg['codes']}
+        # 链路图：一段一个节点（段里的关由 run_core 铺在后面）
+        skey = 'seg:%d:%s' % (i, seg['name'])
+        tasks.step(tid, skey, '第 %d 段 · %s' % (i, seg['name']), 'run',
+                   '%d 关' % len(seg['codes']))
         try:
             # 这一段只要这一档：普通段不会拿突袭作业顶，反之亦然
             picks, pool = _select_ops(seg['codes'], file, log, wants=want,
                                       strict=True, depth=3)
         except ValueError as e:
             log('这一段跳过：%s' % e)
+            tasks.step(tid, skey, None, 'skip', str(e)[:60])
             continue
         rows = maaplan.prepare_copilot(picks, d, log=log)
         if params.get('nav', True):
             # 段与段之间必须重新导航：EX / S 在活动地图里是不同分区
             try:
                 skill_navigate({'stage': seg['nav'], 'account': file,
-                                'accountName': tail}, log)
+                                'accountName': tail}, log, tid=tid)
             except Exception as e:
                 log('导航没成功（%s），这一段先跳过' % e)
+                tasks.step(tid, skey, None, 'skip', '导航没成功，这一段跳过')
                 continue
         spec = {'tasks': ['copilot'],
                 'copilotList': rows,
@@ -2369,7 +2495,8 @@ def skill_sweep(params, log, tid=None):
                 'maaDir': d,
                 'accountName': tail,
                 'copilot': {'formation': params.get('formation', True),
-                            'support': True, 'sanityPotion': True},
+                            'support': True, 'sanityPotion': True,
+                            'addTrust': params.get('addTrust', True)},
                 'retry': {'pool': pool, 'maxRounds': 3}}
         # 渠道 / 档案 / 模拟器 / accountFile 一次带全（clientType 由
         # _profile_kw 映射成 Bilibili 这种 MaaCore 认的写法）
@@ -2383,6 +2510,7 @@ def skill_sweep(params, log, tid=None):
             bad.append({'stage': '、'.join(seg['codes'][:3]) + '…',
                         'why': '%s: %s' % (type(e).__name__, e),
                         'segment': seg['name']})
+            tasks.step(tid, skey, None, 'fail', str(e)[:60])
             continue
         # 逐关成败不统计（MAA 在 Copilot 里不报），只收「跑过哪几关」和真失败
         ran = [str(x) for x in (r.get('stage_trail') or [])]
@@ -2393,6 +2521,9 @@ def skill_sweep(params, log, tid=None):
         all_swaps.extend(r.get('swaps') or [])
         log('第 %d 段结束：跑到 %d 关%s'
             % (i, len(ran), ('，翻车 %d 关' % len(fail)) if fail else ''))
+        tasks.step(tid, skey, None, 'ok' if not fail else 'fail',
+                   '跑到 %d 关%s' % (len(ran),
+                                    ('，翻车 %d 关' % len(fail)) if fail else ''))
         if str((r or {}).get('paused') or '') == '手动停止':
             log('已停止（你按了停止），剩下的段不跑了')
             break
@@ -2409,6 +2540,9 @@ def skill_sweep(params, log, tid=None):
     if all_swaps:
         log('全程自动换过 %d 次作业' % len(all_swaps))
     log('注：MAA 只报「跑到哪一关」和任务链成败，逐关成功数不统计')
+    tasks.step(tid, 'settle', '收尾结算',
+               'ok' if (done and not bad) else 'fail',
+               ('跑到 %d 关' % len(done)) + (('，翻车 %d 关' % len(bad)) if bad else ''))
     return {'ok': bool(done) and not bad, 'title': title,
             'segments': len(segs),
             'stagesRan': done, 'stagesFailed': bad, 'swaps': all_swaps,

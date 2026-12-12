@@ -128,8 +128,9 @@ mock 掉，验证闸门口径——
 MaaCore 拿到 `is_raid=true` 会自己点 `ChangeToRaidDifficulty` 切难度，不需要
 前面垫一条普通；上一版排「普通 → 突袭」两条就是白烧一次理智。
 
-- 默认 `raid='auto'`：**只排普通**（2026-11-23 改；原先只排突袭，导致用户
-  说「挂 1 到 5 普通」被排成突袭）
+- 默认 `raid='auto'`：**活动 EX / S 关排普通+突袭**（2026-12-10 用户口径：
+  这两档突袭必打），其它关卡只排普通（普通关单独断言）；`raid='normal'` 才是
+  只普通（2026-11-23：说「挂 1 到 5 普通」被排成突袭）
 - `raid='raid'`：显式只排突袭
 - `raid='both'`：`普通 → 突袭` 两条，顺序不能反
 - `raid=False` / `'normal'`：只排普通
@@ -154,10 +155,17 @@ MaaCore 拿到 `is_raid=true` 会自己点 `ChangeToRaidDifficulty` 切难度，
   且作业换成了候选里的下一份（`_202.json`）；日志有「换作业重挂：SV-EX-2」、
   绝不出现已成功的 `SV-EX-1`；返回值 `mark` 非 None
 - `_sweep_segments`：`['SV-1','SV-2','SV-EX-1','SV-S-1']` → 段名
-  `普通关 / EX 关·普通 / EX 关·突袭 / S 关`，variant `normal/normal/raid/normal`；
-  `raid='normal'` 塌成三段；`tiers=['ex']` 只出 EX 两段；剧情关（ST）不进计划；
-  **`raid='raid'` 时 S 段仍是 normal**（S 突袭没奖励），要突袭得显式
-  `s_raid=True` 才会变 `raid`
+  `普通关 / EX 关·普通+突袭 / S 关·普通+突袭`，variant `normal/both/both`
+  （2026-12-10：EX 的普通+突袭合成一段，段内由 `_select_ops` 的 both 分支按关卡
+  交错：EX-1 普 → EX-1 突 → EX-2 普…，段里 `codes` 每关仍只出现一次；
+  **新活动 S 突袭必打**，S 段默认也是 both）；`raid='normal'` 时三段都塌成
+  normal；`tiers=['ex']` 只出一段 `EX 关·普通+突袭`；剧情关（ST）不进计划；
+  只有 `s_raid=False`（用户明说「S 不要突袭」）S 段才回到 normal；`raid='raid'`
+  时 S 段也是 raid
+- `_sweep_segments(reprint_done=True)`（复刻活动，OS 标了 `reprint`）→ 只剩
+  一段 `OS-EX-8·突袭`（去年打过，首通奖励只剩最后一关 EX 的突袭）；不是复刻
+  活动（DS）时忽略该参数、仍排全套；`_select_ops(raid='auto')` 对活动 EX/S 关
+  排 `normal+raid` 两条，`raid='normal'` 只排普通
 
 ### B44 当期活动导航（2026-11-19）
 
@@ -1172,3 +1180,27 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 - **接线**：`/api/eftrain` / `/api/eftrain/refresh` 在 `ROUTES` 里，`index.html` 有
   `data-mod="eftrain"` 与 `#mod-eftrain`，`app.js` 有 `renderEftrain` / `eft-card` /
   `&box=0`，`style.css` 有 `.eft-grid[hidden]`（显式 display 会盖掉 `[hidden]`）。
+
+### B99 任务链路图：节点幂等 / 逐关染色 / 失败收尾（2026-12-12）
+
+用户要求右栏日志上方显示「唤醒 → 导航 → 挂关卡」的链路图，通过染绿、翻车染红。
+链路**不从日志文本里正则扒**（改一句措辞就全断），后端 `tasks.step` 主动打点，
+前端只负责画。这条用例钉住两侧的接线：
+
+- **幂等**：同一 `key` 反复调用只改状态、不重复插节点；`tid` 为空 / 已过期时静默
+  返回（同步调用、冒烟里直接跑 skill 都不用判空）。
+- **能出接口**：节点进 `_public`（`/api/task` 直接吐），`json.dumps` 不炸。
+- **失败收尾**：`finish(error=...)` 把最后一个还挂在 `run` 的节点染红并写上错误
+  首行——skill 里没来得及收尾的失败（预检直接抛「一关都打不了」）也要看得出败在
+  哪一步。
+- **普通 / 突袭是两个节点**：`_planned_steps` 按作业集顺序铺
+  `st:DS-EX-1:normal` → `st:DS-EX-1:raid` → `st:DS-1:normal`；标签只在这关真有
+  两档时才带「· 普通 / · 突袭」，主线关不加噪音。
+- **换档要收绿**：`CopilotListLoadTaskFileSuccess` 从 `DS-EX-1` 普通换到突袭时关卡
+  代号**没变**，只比代号会把上一趟永远挂在「进行中」——必须按 `cur_key` 认档。
+  翻车（`_mark_fail`）则把这一趟染红。
+- **收尾补齐**：`_settle_steps` 在最后一关补绿 / 补红（`stages_failed` 的原因）/
+  手动停止补 `skip`——MaaCore 打完最后一关不会再发「换作业」。
+- **前端接线**：`index.html` 里 `#chat-steps` 必须在 `#chat-side-log` **之前**，
+  `app.js` 有 `paintSteps` / `sideAddSteps` 且 `pollTask` 把 `steps` 透传给回调，
+  `style.css` 有 `.chat-steps` 与 `data-st="ok|fail|run"` 三套配色。

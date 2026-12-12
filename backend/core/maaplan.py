@@ -637,6 +637,11 @@ def _copilot_params(rows, spec):
     用户在 MAA「自动战斗」页常勾的三项默认都开：
     formation 自动编队 / support_unit_usage 借干员（1=仅缺人时）/
     use_sanity_potion 理智不够时吃药。
+
+    ``add_trust``（补充低信赖干员）也是默认开（2026-12-10 用户口径：有用户反馈
+    要靠它刷信赖，所以默认勾上）。只有用户**明确说不要**时才传
+    ``copilot.addTrust=False`` 关掉——这个开关会让 MAA 优先拿没满信赖的干员补位，
+    逆着来会影响作业稳定性，用户特意要求关的时候别自作主张再开。
     """
     form = spec.get('copilot') or {}
     try:
@@ -645,7 +650,7 @@ def _copilot_params(rows, spec):
         support = 1
     return {'copilot_list': rows,
             'formation': bool(form.get('formation', True)),
-            'add_trust': False,
+            'add_trust': bool(form.get('addTrust', True)),
             'ignore_requirements': False,
             'support_unit_usage': support if support in (0, 1, 2) else 1,
             'use_sanity_potion': bool(form.get('sanityPotion', True)),
@@ -1030,7 +1035,12 @@ def run_core(spec, tid=None, timeout=None):
              'actions': {}, 'deployed': {}, 'nodes': {},
              'last_log': time.time(), 'pause': '', 'pause_detail': '',
              'done': {}, 'summary': {}, 'stop': None,
-             'plans': spec.get('plans') or []}
+             'plans': spec.get('plans') or [],
+             # 链路图（右栏「任务进度」）：step 工厂 + 这一关属于普通还是突袭
+             'step': tasks.step_factory(tid), 'cur_key': '', 'node_status': {},
+             'raid_of': {os.path.basename(r.get('filename') or ''):
+                         bool(r.get('is_raid'))
+                         for r in cp_rows if r.get('filename')}}
 
     def evlog(msg):
         state['last_log'] = time.time()
@@ -1063,6 +1073,7 @@ def run_core(spec, tid=None, timeout=None):
     try:
         eng.open()
         log('MaaCore %s 已加载' % eng.version())
+        _node(state, 'engine', '连接模拟器', 'run', conn['address'])
         # conn 里除了连接参数还带了 maa_dir（导航失败存截图用），不能整个
         # 展开传给 connect()，显式点名
         if not eng.connect(adb_path=conn['adb_path'], address=conn['address'],
@@ -1070,6 +1081,7 @@ def run_core(spec, tid=None, timeout=None):
             raise RuntimeError('连不上模拟器：%s（检查 MAA 设置里的 ADB 路径和地址）'
                                % conn['address'])
         log('模拟器已连接')
+        _node(state, 'engine', None, 'ok', conn['address'])
         tap_thread.start()
 
         seq = core_tasks(spec, d)
@@ -1094,25 +1106,22 @@ def run_core(spec, tid=None, timeout=None):
         # 就收工，导航到位了也没人开打（2026-11-17 中午实测）。
         if first and not any(t == 'Copilot' for t, _ in seq):
             log('[补] 任务队列没勾「抄作业」，按作业列表自动补上')
-            form = spec.get('copilot') or {}
-            try:
-                support = int(form.get('support', 1))
-            except (TypeError, ValueError):
-                support = 1
-            seq.append(('Copilot', {
-                'copilot_list': cp_rows,
-                'formation': bool(form.get('formation', True)),
-                'add_trust': False,
-                'ignore_requirements': False,
-                'support_unit_usage': support if support in (0, 1, 2) else 1,
-                'use_sanity_potion': bool(form.get('sanityPotion', True)),
-                'formation_index': 1}))
+            # 参数走同一个工厂，别在这儿再抄一遍：2026-12-10 改「补充低信赖
+            # 干员」默认开时，这里第二份硬编码的 add_trust=False 差点漏掉。
+            seq.append(('Copilot', _copilot_params(cp_rows, spec)))
 
         # 整轮的时间预算（分段抄作业、换作业重挂都用它算「还剩多少时间」）
         total = timeout or (60 * 60 * 8)
         t_start = time.time()
         budget = t_start + total
         finished = True
+
+        # 链路图：先把这一轮要打的关按顺序铺成灰节点，跑到哪染到哪——
+        # 用户能一眼看到「总共几关、现在第几关还剩几关」（2026-12-12）。
+        for _key, _label in _planned_steps(cp_rows):
+            if (state.get('node_status') or {}).get(_key):
+                continue
+            _node(state, _key, _label, 'pending')
 
         # 队列头是 StartUp 就先只跑它，剩下的一律等登录完成再排——**绝不能
         # 让导航和唤醒并发**：唤醒点 START / 登录 / 关公告的那几十秒里界面
@@ -1140,6 +1149,9 @@ def run_core(spec, tid=None, timeout=None):
             # ---- 第一段：登录 -------------------------------------------------
             # 等「开始唤醒」这条链跑完（不是等全部，后面还没排）。
             # 登录失败就别往下走了：MaaCore 会一直重试切号/点开始，白烧时间。
+            _node(state, 'wake', '唤醒 / 切号', 'run',
+                  ('切到 %s' % spec['accountName']) if spec.get('accountName')
+                  else '开始唤醒')
             log('等登录（开始唤醒）跑完…')
             _wait_chain(eng, head[0][0], log, timeout=300)
             failed = [c for c in eng.chains
@@ -1148,6 +1160,9 @@ def run_core(spec, tid=None, timeout=None):
                 raise RuntimeError('登录没成功：%s'
                                    % (failed[0].get('why') or '唤醒链报错'))
             log('登录完成，界面应该在主界面')
+            _node(state, 'wake', None, 'ok',
+                  ('已切到 %s' % spec['accountName']) if spec.get('accountName')
+                  else '已回主界面')
 
             # ---- 第二段：把 MAA 停住，界面交给我们的导航 ----------------------
             # 用户要求（2026-11-17）：MAA 登录完先停，导航由我们点，点到位再让
@@ -1162,8 +1177,8 @@ def run_core(spec, tid=None, timeout=None):
                 eng.soft_stop()
                 time.sleep(1.0)
                 log('MAA 已停下，开始我们的导航')
-                nav_ok, nav_why = _navigate(
-                    conn, first, log, client=spec.get('clientType'),
+                nav_ok, nav_why = _nav_step(
+                    state, conn, first, log, client=spec.get('clientType'),
                     strict=bool(spec.get('profile') or spec.get('adbAddress')),
                     mode=spec.get('storyMode'))
                 if not nav_ok:
@@ -1196,8 +1211,8 @@ def run_core(spec, tid=None, timeout=None):
             if not eng.start():
                 raise RuntimeError('AsstStart 返回失败')
             if first:
-                nav_ok, nav_why = _navigate(
-                    conn, first, log, client=spec.get('clientType'),
+                nav_ok, nav_why = _nav_step(
+                    state, conn, first, log, client=spec.get('clientType'),
                     strict=bool(spec.get('profile') or spec.get('adbAddress')),
                     mode=spec.get('storyMode'))
                 if not nav_ok:
@@ -1271,6 +1286,9 @@ def run_core(spec, tid=None, timeout=None):
         user_stop = bool(getattr(eng, 'stopped_by_user', False)) and not finished
         if user_stop:
             log('已停止（你按了停止），不再往下排')
+        # 链路图收尾：MaaCore 在最后一关打完不会再发「换作业」，得在这儿把
+        # 最后一个节点染成绿/红，否则右栏会留一个一直转圈的节点。
+        _settle_steps(state, still, (not finished) and not user_stop, user_stop)
         return {'ok': (finished and not bad) or bool(state.get('pause')),
                 'tasks': len(seq),
                 'chains': eng.chains,
@@ -1367,7 +1385,9 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
     total = timeout or (2 * 60 * 60)
     deadline = time.time() + total
     state = {'trail': [], 'results': [], 'nodes': {}, 'stage': '',
-             'by_file': {}, 'cid_of': {}, 'cur_cid': 0}
+             'by_file': {}, 'cid_of': {}, 'cur_cid': 0,
+             # 链路图（散点关卡走这条路：一关一个 Copilot，没有「换作业」事件）
+             'step': tasks.step_factory(tid), 'cur_key': '', 'node_status': {}}
     trail, failed = [], []
     touched = 0
 
@@ -1491,9 +1511,12 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
             raid = bool(row.get('is_raid'))
             label = '%s%s' % (code, ' 突袭' if raid else ' 普通')
             log('---- [%d/%d] %s ----' % (i, len(rows), label))
+            state['cur_key'] = _stage_key(code, raid) if code else ''
+            _node(state, state['cur_key'], _stage_label(code, raid, both=True), 'run')
             if not key:
                 log('跳过 %s：这个代号不是散点关卡的写法（%s 那套）'
                     % (code, '、'.join(sorted(lay.get('cells') or {})) or '空'))
+                _node_cur(state, 'skip', '不是散点关卡的写法')
                 continue
             if key not in (lay.get('cells') or {}):
                 # 没标定 ≠ 坏了：活动刚开时后面的关还没露脸（DS 2026-12-02
@@ -1502,6 +1525,7 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
                     '出现了再补 navtpl/scatter 的 cells）' % code)
                 failed.append({'stage': code,
                                'why': '还没开放或没解锁（散点地图上还没有这一关）'})
+                _node_cur(state, 'skip', '地图上还没这一关（没开放 / 没标定）')
                 continue
             if scatter.node_kind(pre, key) == 'story':
                 log('%s 是剧情关，直接过剧情（不交给 MAA）' % code)
@@ -1512,9 +1536,11 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
                     state.setdefault('results', []).append(
                         {'stage': code, 'ok': True, 'why': '', 'at': time.time(),
                          'cid': _cid_of(row.get('filename'))})
+                    _node_cur(state, 'ok', '剧情关已过')
                 else:
                     log('跳过 %s：%s' % (code, why_story))
                     failed.append({'stage': code, 'why': why_story})
+                    _node_cur(state, 'fail', str(why_story)[:60])
                 continue
             # 格子只在进界面时认一次：详情面板一展开，整屏会蒙一层暗色，
             # 所有模板的分数一起升高（实测 S2/S4 从 0 分涨到 11 分），这时
@@ -1533,12 +1559,14 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
                     log('跳过 %s：地图上没有这一关（还没解锁 / 没标定模板）' % code)
                     failed.append({'stage': code,
                                    'why': '还没解锁（地图上没有这一关）'})
+                    _node_cur(state, 'skip', '地图上没有这一关（还没解锁）')
                     continue
             ok_open, why = scatter.open_stage(touch, pre, key, raid, log,
                                            pos=cells.get(key))
             if not ok_open:
                 log('跳过 %s：%s' % (code, why))
                 failed.append({'stage': code, 'why': why})
+                _node_cur(state, 'skip', ('点不进这一关：%s' % why)[:60])
                 continue
             touched += 1
             state['stage'] = code
@@ -1549,11 +1577,13 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
             except Exception as e:                  # noqa: BLE001 参数不对就别硬跑
                 log('MAA 不接受这份作业：%s' % e)
                 failed.append({'stage': code, 'why': str(e)})
+                _node_cur(state, 'fail', ('MAA 不接受这份作业：%s' % e)[:60])
                 scatter.back_to_cells(touch, pre, log)
                 continue
             if not eng.start():
                 log('AsstStart 返回失败')
                 failed.append({'stage': code, 'why': 'AsstStart 返回失败'})
+                _node_cur(state, 'fail', 'AsstStart 返回失败')
                 scatter.back_to_cells(touch, pre, log)
                 continue
             left = max(120.0, deadline - time.time())
@@ -1567,6 +1597,7 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
                 # 超时（1200 秒）」，他当场就问「前后矛盾」。
                 log('已停止（你按了停止），剩下的关不打了')
                 state['user_stop'] = True
+                _node_cur(state, 'skip', '你按了停止')
                 break
             bad = [c for c in eng.chains[mark:] if not c.get('ok')]
             if bad:
@@ -1579,6 +1610,7 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
                 tail = '（缺：%s）' % '、'.join(opers) if opers else ''
                 log('%s 失败：%s%s' % (label, cn, tail))
                 failed.append({'stage': code, 'why': (cn + tail)})
+                _node_cur(state, 'fail', (cn + tail)[:60])
                 # 缺干员是作业本身不匹配，重试同一份没用，直接跳过这关
                 if why:
                     log('（%s 是作业和账号不匹配，这一关跳过，接着打下一关）'
@@ -1590,6 +1622,7 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
                 if spent >= budget - 5:
                     log('这一关跑了 %d 秒还没结束，先停下' % int(spent))
                     failed.append({'stage': code, 'why': '跑满 %d 秒' % int(spent)})
+                    _node_cur(state, 'fail', '跑满 %d 秒还没打完' % int(spent))
                     eng.soft_stop()
                     break
                 else:
@@ -1597,6 +1630,7 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
                     log('这一关 %.0f 秒就被中止了（MAA 没报完任务链就停了%s）'
                         % (spent, ('，卡在 %s' % sub.split('@')[-1]) if sub else ''))
                     failed.append({'stage': code, 'why': '任务被中止'})
+                    _node_cur(state, 'fail', '任务被中止')
                 eng.soft_stop()
             else:
                 log('%s 打完了（单作业模式不判三星，界面停在结算页）' % label)
@@ -1604,6 +1638,7 @@ def run_scatter(spec, tid=None, timeout=None, stories_only=False):
                 state.setdefault('results', []).append(
                     {'stage': code, 'ok': True, 'why': '', 'at': time.time(),
                      'cid': _cid_of(row.get('filename'))})
+                _node_cur(state, 'ok')
             if not scatter.back_to_cells(touch, pre, log):
                 log('打完没能回到 S 关界面，剩下的关不打了')
                 break
@@ -2029,6 +2064,92 @@ def _on_train_detail(data, log, state):
                          name='maa-pause-stop').start()
 
 
+# ---------------------------------------------------------- 链路图节点（进度）
+#
+# 用户 2026-12-12：右栏要一块「任务进度」链路图，唤醒 / 导航 / 每关各一个
+# 节点，通过染绿、翻车染红。日志是流水账，链路图要的是结构，所以节点由这里
+# 和后端打点、前端只负责画（不去猜日志文本——改一句话就全失效）。
+def _stage_key(code, raid=None):
+    """一关一个 key：同一关的普通 / 突袭是**两个节点**（排的是两条作业）"""
+    return 'st:%s:%s' % (str(code or '').upper(), 'raid' if raid else 'normal')
+
+
+def _stage_label(code, raid=None, both=False):
+    """节点标题：只有这关真有普通+突袭两档时才标难度，别给主线关加噪音"""
+    if not both:
+        return str(code)
+    return '%s · %s' % (code, '突袭' if raid else '普通')
+
+
+def _planned_steps(cp_rows):
+    """作业集 → 按顺序铺开的 ``[(key, label)]``（先灰着，跑到哪染到哪）"""
+    codes = {}
+    for r in cp_rows or []:
+        c = str(r.get('stage_name') or '').upper()
+        if c:
+            codes.setdefault(c, set()).add(bool(r.get('is_raid')))
+    out, seen = [], set()
+    for r in cp_rows or []:
+        code = str(r.get('stage_name') or '')
+        if not code:
+            continue
+        raid = bool(r.get('is_raid'))
+        key = _stage_key(code, raid)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((key, _stage_label(code, raid,
+                                      both=len(codes.get(code.upper()) or ()) > 1)))
+    return out
+
+
+def _node(state, key, label=None, status='run', detail=''):
+    """给链路图打点（state 里带 step 工厂；没有就不动，同步调用照常跑）"""
+    st = (state or {}).get('step')
+    if not st or not key:
+        return
+    st(key, label, status, detail)
+    if status:
+        (state.setdefault('node_status', {}))[str(key)] = status
+
+
+def _node_cur(state, status='ok', detail=''):
+    """把「当前这一关」的节点收成最终状态（换关 / 翻车 / 收尾时用）"""
+    key = (state or {}).get('cur_key')
+    if not key:
+        return
+    _node(state, key, None, status, detail)
+    if status in ('ok', 'fail', 'skip'):
+        state['cur_key'] = ''
+
+
+def _settle_steps(state, still, timed_out, user_stop):
+    """收尾：最后一关没有「换作业」事件可等，得在这儿把它染成绿/红"""
+    cur = str((state or {}).get('stage') or '').upper()
+    if not cur or not (state or {}).get('cur_key'):
+        return
+    if user_stop:
+        _node_cur(state, 'skip', '你按了停止')
+    elif timed_out:
+        _node_cur(state, 'fail', '跑满时间上限，这一关没打完')
+    elif any(str(x.get('stage') or '').upper() == cur for x in (still or [])):
+        why = next((x.get('why') for x in (still or [])
+                    if str(x.get('stage') or '').upper() == cur), '')
+        _node_cur(state, 'fail', (why or '任务链报错')[:60])
+    else:
+        _node_cur(state, 'ok')
+
+
+def _nav_step(state, conn, stage, log, **kw):
+    """导航 + 给链路图打点（导航点半天点不到位是最常见的翻车点，必须看得见）"""
+    key = 'nav:%s' % str(stage or '').upper()
+    _node(state, key, '导航 · %s' % stage, 'run')
+    ok, why = _navigate(conn, stage, log, **kw)
+    _node(state, key, None, 'ok' if ok else 'fail',
+          '' if ok else str(why or '导航没到位')[:60])
+    return ok, why
+
+
 def _on_core_event(ev, log, tid, state=None):
     """把引擎事件转成任务日志（跑机面板实时能看到）"""
     from . import maacore
@@ -2091,11 +2212,21 @@ def _on_core_event(ev, log, tid, state=None):
             code = _stage_of_file(data, state)
             if code:
                 prev = (state or {}).get('stage') or ''
-                # 能在同一批里换到下一个作业，说明**上一关已经打完了**：
+                fn = os.path.basename(str(data.get('file_name') or ''))
+                # 普通 / 突袭按作业文件认档：同一关的两趟是两个节点
+                raid = bool(((state or {}).get('raid_of') or {}).get(fn))
+                new_key = _stage_key(code, raid)
+                prev_key = (state or {}).get('cur_key') or ''
+                # 能在同一批里换到下一个作业，说明**上一趟已经打完了**：
                 # MultiCopilot 是顺序执行的，翻车会走 TaskChainError 而不是
-                # 换关。MaaCore 在 Copilot 任务里不发 StageDrops，拿这个推
+                # 换作业。MaaCore 在 Copilot 任务里不发 StageDrops，拿这个推
                 # 是最可靠的「每关成功」信号（2026-11-22 用户要求）。
-                if prev and prev.upper() != code.upper():
+                #
+                # 「换了档」也算上一趟打完：2026-12-12 起普通+突袭按关交错排，
+                # DS-EX-1 普通 → DS-EX-1 突袭 时关卡代号**没变**，只比代号的话
+                # 上一趟既不打 ✓ 也染不绿，链路图上会永远挂着一个转圈的节点。
+                if prev and (prev.upper() != code.upper()
+                             or (prev_key and prev_key != new_key)):
                     log('✓ %s 完成' % prev)
                     if state is not None:
                         # 顺便记进 results：重挂（_retry_failed）靠它判断
@@ -2106,14 +2237,18 @@ def _on_core_event(ev, log, tid, state=None):
                             {'stage': prev, 'ok': True, 'why': '',
                              'at': time.time(),
                              'cid': state.get('cur_cid') or 0})
+                        # 链路图：上一趟（普通或突袭那一档）染绿
+                        _node_cur(state, 'ok')
                 log('换作业：%s' % code)
                 if state is not None:
                     state['stage'] = code
                     state['nodes'] = {}      # 新一关，阶段去重重新开始
-                    fn = os.path.basename(str(data.get('file_name') or ''))
                     state['cur_cid'] = (state.get('cid_of') or {}).get(fn) or 0
                     if code not in state['trail']:
                         state['trail'].append(code)
+                    # 链路图：这一趟开跑
+                    state['cur_key'] = new_key
+                    _node(state, new_key, None, 'run')
         elif what == 'BattleFormationSelected':
             # MAA 面板里一行一条「选择干员: 芬」。以前没接这个 what，
             # 编队阶段只能看到一行笼统的「编队：…」（2026-11-22 用户对比
@@ -2389,9 +2524,9 @@ def _run_tail(eng, tail, spec, state, log, conn, d, deadline, can_reuse_nav=Fals
                 log('没能离开结算页，剩下的 %d 段先不跑了' % (len(segs) - i))
                 finished = False
                 break
-            nav_ok, nav_why = _navigate(conn, seg['from'], log,
-                                       client=spec.get('clientType'),
-                                       mode=spec.get('storyMode'))
+            nav_ok, nav_why = _nav_step(state, conn, seg['from'], log,
+                                        client=spec.get('clientType'),
+                                        mode=spec.get('storyMode'))
             log('切到新分区%s：%s' % ('完成' if nav_ok else '失败', nav_why))
             if not nav_ok:
                 # 前面几关已经打完了，这里 raise 会把整轮记成失败。照样排下去
@@ -2399,9 +2534,9 @@ def _run_tail(eng, tail, spec, state, log, conn, d, deadline, can_reuse_nav=Fals
                 log('警告：没导航到「%s」，这一段的作业可能全找不到关卡'
                     % seg['from'])
         elif not can_reuse_nav:
-            nav_ok, nav_why = _navigate(conn, seg['from'], log,
-                                       client=spec.get('clientType'),
-                                       mode=spec.get('storyMode'))
+            nav_ok, nav_why = _nav_step(state, conn, seg['from'], log,
+                                        client=spec.get('clientType'),
+                                        mode=spec.get('storyMode'))
             log('导航%s：%s' % ('完成' if nav_ok else '失败', nav_why))
 
         log('第 %d/%d 段：%s' % (i + 1, len(segs), _seg_label(seg)))
@@ -2527,6 +2662,8 @@ def _mark_fail(ev, log, state):
         {'stage': cur, 'ok': False, 'why': why, 'at': time.time(),
          'cid': state.get('cur_cid') or 0})
     log('✘ %s 翻车：%s' % (cur, why or 'MAA 没给原因（看上面的 [MAA] 报错）'))
+    # 链路图：这一关染红（换作业重挂成功的话，后面换关时会再染回绿）
+    _node_cur(state, 'fail', (why or 'MAA 没给原因')[:60])
 
 
 def _tally(results):
@@ -2771,9 +2908,9 @@ def _retry_failed(eng, spec, state, log, d, deadline, conn=None):
                 if not _leave_result(conn, spec, segs[si - 1]['to'], log):
                     log('重挂时没能离开结算页，剩下的段不跑了')
                     break
-                nav_ok, nav_why = _navigate(conn, seg['from'], log,
-                                           client=spec.get('clientType'),
-                                           mode=spec.get('storyMode'))
+                nav_ok, nav_why = _nav_step(state, conn, seg['from'], log,
+                                            client=spec.get('clientType'),
+                                            mode=spec.get('storyMode'))
                 log('重挂切到新分区%s：%s'
                     % ('完成' if nav_ok else '失败', nav_why))
                 if state.get('pause'):

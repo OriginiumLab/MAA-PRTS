@@ -86,7 +86,7 @@ def create(title: str, fn=None, owners=None, log_path=None, prefix='') -> str:
         _tasks[tid] = {
             'id': tid, 'title': title, 'status': 'running',
             'logs': [], 'result': None, 'error': None,
-            'owners': owners, 'seq': _seq,
+            'steps': [], 'owners': owners, 'seq': _seq,
             'startedAt': time.time(), 'endedAt': None, '_fh': fh,
             '_prefix': str(prefix or ''),
         }
@@ -126,6 +126,16 @@ def finish(tid, result=None, error=None):
         t['result'] = result
         t['error'] = error
         t['endedAt'] = time.time()
+        # 任务炸了，但 skill 里没来得及收尾（比如预检直接抛「一关都打不了」）：
+        # 把链路图上**还挂着「进行中」的最后一个节点**染红并写上原因，前端
+        # 才不会留一个一直转圈、也不知道败在哪一步的节点（2026-12-12）。
+        if error:
+            for s in reversed(t.get('steps') or []):
+                if s.get('status') == 'run':
+                    s['status'] = 'fail'
+                    if not s.get('detail'):
+                        s['detail'] = str(error).split('\n')[0][:120]
+                    break
         fh = t.get('_fh')
         if fh:
             try:
@@ -167,13 +177,72 @@ def log_factory(tid):
     return lambda line: log(tid, line)
 
 
+# ---------------------------------------------------------------- 链路图（进度节点）
+#
+# 用户 2026-12-12：「agent 看不见任务进度，右上角日志上方腾一块专门显示进度，
+# 唤醒 / 导航 / 挂关卡这些都用链路图显示，通过染绿、出错染红」。
+#
+# 日志是给人读的流水账，链路图要的是**结构**：谁先谁后、哪一步过了、哪一步
+# 炸了。所以不让前端去猜日志文本（改一句话就全失效），改由后端在关键节点
+# 主动打点：同一个 key 反复调用只更新状态，不重复插节点——这样「预检」
+# 一开始就能先铺成灰的，跑到哪染到哪。
+#
+# 状态：pending 还没跑到 / run 进行中 / ok 通过 / fail 翻车 / skip 跳过
+# （前端按 status 上色：ok 绿、fail 红、run 呼吸、其余灰）
+STEP_STATUS = ('pending', 'run', 'ok', 'fail', 'skip')
+
+# 长跑任务（几百关的扫图）节点会有上百个，别无限涨：超了就砍掉中间那段，
+# 首节点（通常是「排计划」）和最近的都留着。
+_STEP_KEEP = 400
+
+
+def step(tid, key, label=None, status='run', detail=''):
+    """往任务的链路图里打一个节点（幂等：同一个 key 只更新状态）
+
+    ``tid`` 为空（同步调用 / 冒烟里直接跑 skill）时什么都不做，调用方不用
+    到处判空。
+    """
+    if not tid or not key:
+        return None
+    with _lock:
+        t = _tasks.get(tid)
+        if t is None:
+            return None
+        steps = t.setdefault('steps', [])
+        node = None
+        for s in steps:
+            if s.get('key') == str(key):
+                node = s
+                break
+        if node is None:
+            node = {'key': str(key), 'label': str(label or key),
+                    'status': 'pending', 'detail': '', 'at': 0.0}
+            steps.append(node)
+            if len(steps) > _STEP_KEEP:
+                del steps[1:_STEP_KEEP // 2]
+        if label:
+            node['label'] = str(label)
+        if status:
+            node['status'] = str(status)
+        if detail:
+            node['detail'] = str(detail)
+        node['at'] = time.time()
+        return dict(node)
+
+
+def step_factory(tid):
+    """``step(tid, ...)`` 的柯里化，跑机层拿着它打点不用到处传 tid"""
+    return lambda key, label=None, status='run', detail='': step(
+        tid, key, label, status, detail)
+
+
 # 对外只给这些字段。/api/task 直接把这份 dict 丢给 json.dumps，**绝不能带
 # 文件句柄**：2026-11-22 加日志落盘时把 fh 塞进了任务 dict，`dict(t)` 原样
 # 带出去 → `TypeError: Object of type TextIOWrapper is not JSON serializable`
 # → 接口 500 → 前端每 700ms 收到一次失败，右栏只剩一行任务名、一条日志都
 # 没有（用户报「右边日志都消失了」）。内部字段一律下划线开头，这里过滤。
 _PUBLIC = ('id', 'title', 'status', 'logs', 'result', 'error',
-           'owners', 'startedAt', 'endedAt')
+           'steps', 'owners', 'startedAt', 'endedAt')
 
 
 def _public(t, since=0):
@@ -181,6 +250,9 @@ def _public(t, since=0):
     logs = t.get('logs') or []
     out['logs'] = logs[since:]
     out['logCount'] = len(logs)
+    # 节点每次都给全量（几十个 dict，比日志小得多），前端直接照着重画链路图。
+    # 必须复制：json.dumps 和 step() 会在两个线程里同时碰这份 list。
+    out['steps'] = [dict(s) for s in (t.get('steps') or [])]
     return out
 
 
