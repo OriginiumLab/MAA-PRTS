@@ -50,6 +50,11 @@ html[data-theme="light"] {
   --mint: #0e9d8c;
   --mint-rgb: 14, 157, 140;
   --mint-dim: rgba(14, 157, 140, 0.12);
+  /* 链路图的绿 / 红：白底上 #62bd87 太浅（对比度不够），换深一档 */
+  --ok: #2f8f5b;
+  --ok-rgb: 47, 143, 91;
+  --bad: #c8384f;
+  --bad-rgb: 200, 56, 79;
   --indigo: #5a63d8;
   --amber: #b9761a;
   --rose: #d0465f;

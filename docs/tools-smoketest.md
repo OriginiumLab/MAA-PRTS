@@ -1180,3 +1180,27 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 - **接线**：`/api/eftrain` / `/api/eftrain/refresh` 在 `ROUTES` 里，`index.html` 有
   `data-mod="eftrain"` 与 `#mod-eftrain`，`app.js` 有 `renderEftrain` / `eft-card` /
   `&box=0`，`style.css` 有 `.eft-grid[hidden]`（显式 display 会盖掉 `[hidden]`）。
+
+### B99 任务链路图：节点幂等 / 逐关染色 / 失败收尾（2026-12-12）
+
+用户要求右栏日志上方显示「唤醒 → 导航 → 挂关卡」的链路图，通过染绿、翻车染红。
+链路**不从日志文本里正则扒**（改一句措辞就全断），后端 `tasks.step` 主动打点，
+前端只负责画。这条用例钉住两侧的接线：
+
+- **幂等**：同一 `key` 反复调用只改状态、不重复插节点；`tid` 为空 / 已过期时静默
+  返回（同步调用、冒烟里直接跑 skill 都不用判空）。
+- **能出接口**：节点进 `_public`（`/api/task` 直接吐），`json.dumps` 不炸。
+- **失败收尾**：`finish(error=...)` 把最后一个还挂在 `run` 的节点染红并写上错误
+  首行——skill 里没来得及收尾的失败（预检直接抛「一关都打不了」）也要看得出败在
+  哪一步。
+- **普通 / 突袭是两个节点**：`_planned_steps` 按作业集顺序铺
+  `st:DS-EX-1:normal` → `st:DS-EX-1:raid` → `st:DS-1:normal`；标签只在这关真有
+  两档时才带「· 普通 / · 突袭」，主线关不加噪音。
+- **换档要收绿**：`CopilotListLoadTaskFileSuccess` 从 `DS-EX-1` 普通换到突袭时关卡
+  代号**没变**，只比代号会把上一趟永远挂在「进行中」——必须按 `cur_key` 认档。
+  翻车（`_mark_fail`）则把这一趟染红。
+- **收尾补齐**：`_settle_steps` 在最后一关补绿 / 补红（`stages_failed` 的原因）/
+  手动停止补 `skip`——MaaCore 打完最后一关不会再发「换作业」。
+- **前端接线**：`index.html` 里 `#chat-steps` 必须在 `#chat-side-log` **之前**，
+  `app.js` 有 `paintSteps` / `sideAddSteps` 且 `pollTask` 把 `steps` 透传给回调，
+  `style.css` 有 `.chat-steps` 与 `data-st="ok|fail|run"` 三套配色。
