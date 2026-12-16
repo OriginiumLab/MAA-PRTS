@@ -1052,8 +1052,8 @@ def _tool_list_activities(args):
             out['current'] = cur
             out['currentHint'] = ('current 是**当期还在有效期**的活动（我们写过'
                                   '导航），用户说「最新活动 / 当期活动」就用它的 '
-                                  'stage（如 OS-1），EX / S 关分别是 OS-EX-1 / '
-                                  'OS-S-1。reprint=true 的是**复刻活动**：用户要刷'
+                                  'stage（如 UR-1），EX 关是 UR-EX-1（有 S 关的'
+                                  '活动同理，前缀-S-1）。reprint=true 的是**复刻活动**：用户要刷'
                                   '它的 EX / S 时，先问「去年打过吗」——打过 → '
                                   'skill_sweep 传 reprintDone=true（只补最后一关 '
                                   'EX 的突袭）；没打过 → 按新活动全套（EX / S 的'
