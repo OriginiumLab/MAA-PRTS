@@ -4410,29 +4410,39 @@ def check_event_nav(tmp):
     assert not eventnav.is_expired('OS', datetime.date(2026, 12, 3))
     assert eventnav.is_expired('OS', datetime.date(2026, 12, 24))
     assert not eventnav.is_expired('DS', datetime.date(2026, 12, 10))
-    assert eventnav.is_expired('DS', datetime.date(2026, 12, 17))
+    # 2026-12-16 DS 关卡结束，商店/奖励领到 12/23（until 跟着改 12/23）
+    assert not eventnav.is_expired('DS', datetime.date(2026, 12, 17))
+    assert eventnav.is_expired('DS', datetime.date(2026, 12, 24))
+    # 当期换 UR 复刻：活动主页「作战结束时间 2026/12/26 03:59」
+    assert not eventnav.is_expired('UR', datetime.date(2026, 12, 26))
+    assert eventnav.is_expired('UR', datetime.date(2026, 12, 27))
     assert not eventnav.is_expired('TL', datetime.date(2026, 11, 27))
     assert eventnav.is_expired('TL', datetime.date(2026, 11, 29))
-    act = eventnav.active(datetime.date(2026, 12, 2))
-    assert act[0]['prefix'] == 'DS', '正在开的 DS 要排在已结束的 OS 前面'
+    act = eventnav.active(datetime.date(2026, 12, 16))
+    assert act[0]['prefix'] == 'UR', '正在开的 UR 复刻要排在已结束的 DS / OS 前面'
+    assert any(r['prefix'] == 'DS' and r['closed'] for r in act), act
     assert any(r['prefix'] == 'OS' and r['until'] == '2026-12-23' for r in act), act
     assert not any(r['prefix'] == 'TL'
                    for r in eventnav.active(datetime.date(2026, 12, 1)))
 
     # ② 指代 → 真实代号
-    assert eventnav.match_name('最新活动') == 'DS-1'
-    assert eventnav.match_name('当期活动') == 'DS-1'
+    assert eventnav.match_name('最新活动') == 'UR-1'
+    assert eventnav.match_name('当期活动') == 'UR-1'
+    assert eventnav.match_name('未许之地') == 'UR-1'
+    assert eventnav.match_name('未许之地复刻') == 'UR-1'
     assert eventnav.match_name('星星不愿入睡') == 'DS-1'
     assert eventnav.match_name('雪山降临') == 'OS-1'
     assert eventnav.match_name('时间啊，向前！') == 'TL-1'
     assert eventnav.match_name('时间啊向前') == 'TL-1'
     assert eventnav.match_name('覆潮之下') == ''
-    assert skills.norm_stage('最新活动')[0] == 'DS-1'
+    assert skills.norm_stage('最新活动')[0] == 'UR-1'
+    assert skills.norm_stage('未许之地')[0] == 'UR-1'
     assert skills.norm_stage('SV-EX-1')[0] == 'SV-EX-1'
 
     # ③ 模板齐全 + 分区结构
-    # DS 是当期活动：一个关卡入口（美梦时间）+ 商店/奖励两个工具入口
-    ent = eventnav.ENTRIES['DS']
+    # 2026-12-16 当期换成 UR（未许之地·复刻）：横幅入口 + 普通图 / EX 图两个
+    # 分区 + 商店（平流层售楼处）/ 任务奖励（浮空舱检修单）两个工具入口
+    ent = eventnav.ENTRIES['UR']
     for s in ([ent['entry']] + list(ent['zones'].values())
               + list(ent['tools'].values())):
         p = eventnav._tpl_path(s['tpl'])
@@ -4441,10 +4451,14 @@ def check_event_nav(tmp):
     assert set(ent['tools']) == {'shop', 'reward'}, ent['tools']
     for k, v in ent['zones'].items():
         assert len(v['tap']) == 2 and len(v['roi']) == 4, (k, v)
-    # 2026-12-09 16:00 EX 关开放后，活动主页右下多出第四个入口「嬉闹惊梦」
-    # （模板 178×168，同一帧前三个入口仍是 1 分，所以只补这一档）
-    assert ent['zones']['ex']['tpl'] == 'DS_ex.png', ent['zones']['ex']
-    assert ent['zones']['ex']['label'] == '嬉闹惊梦', ent['zones']['ex']
+    assert ent['zones']['base']['label'] == '天空生活展会', ent['zones']['base']
+    assert ent['zones']['ex']['label'] == '逃离哥伦比亚', ent['zones']['ex']
+    assert ent['tools']['shop']['label'] == '平流层售楼处', ent['tools']['shop']
+    assert ent['tools']['reward']['label'] == '浮空舱检修单', ent['tools']['reward']
+    # 复刻标记；奖励页没有「一键领取」（实拍只有一列进度条）→ 不写 claim；
+    # 两张图右下都有同名切换按钮，没有能当锚的独立横幅 → 不写 map
+    assert ent.get('reprint') is True and not ent.get('claim') \
+        and not ent.get('map'), ent
 
     # ③b 标定自检：roi（1280 口径左上角 + 宽高）的中心必须和兜底 tap 对得上，
     #    且 roi 尺寸 ≈ 模板尺寸 / 1.5。换模板忘改 roi 就会「点得到但认不到」，
@@ -4460,6 +4474,19 @@ def check_event_nav(tmp):
         _iw, _ih = _Image.open(eventnav._tpl_path(_spec['tpl'])).size
         assert abs(_spec['roi'][2] * 1.5 - _iw) <= 4, ('roi 宽与模板不符', _name, _spec, _iw)
         assert abs(_spec['roi'][3] * 1.5 - _ih) <= 4, ('roi 高与模板不符', _name, _spec, _ih)
+    # 2026-12-16 DS 关卡也结束了（商店/奖励到 12/23）：入口换成终端页
+    # ATTENTION 第一格那张「作战已结束」卡片，用主页左下角活动 logo 当锚
+    ds_ev = eventnav.ENTRIES['DS']
+    assert ds_ev.get('closed') and not ds_ev['zones'], ds_ev
+    assert ds_ev['until'] == '2026-12-23', ds_ev['until']
+    assert ds_ev['entry']['tpl'] == 'DS_card.png', ds_ev['entry']
+    assert ds_ev['map']['tpl'] == 'DS_logo.png', ds_ev['map']
+    assert set(ds_ev['tools']) == {'shop', 'reward'}, ds_ev['tools']
+    for s in ([ds_ev['entry'], ds_ev['map']] + list(ds_ev['tools'].values())):
+        p = eventnav._tpl_path(s['tpl'])
+        assert p and os.path.isfile(p), s
+    ok, why = eventnav.run(None, 'DS-5')
+    assert not ok and '结束' in why, why
     # 活动结束后 OS 只留商店/奖励：分区关掉，入口改成点终端页那张卡片，
     # 并且用商店节点当「已经在地图上」的锚（省掉回主界面那一路）
     os_ev = eventnav.ENTRIES['OS']
@@ -6261,8 +6288,9 @@ def check_event_os(tmp):
     assert not ok and '结束' in why, why
 
     assert eventnav.match_name('雪山降临') == 'OS-1', '活动名要能对到 OS'
-    assert eventnav.match_name('最新活动') == 'DS-1', '「最新活动」要给正在开的 DS，不是已结束的 OS'
-    assert eventnav.active()[0]['prefix'] == 'DS', 'active() 里已结束的活动要排后面'
+    assert eventnav.match_name('最新活动') == 'UR-1', \
+        '「最新活动」要给正在开的 UR 复刻，不是已结束的 DS / OS'
+    assert eventnav.active()[0]['prefix'] == 'UR', 'active() 里已结束的活动要排后面'
 
     acts = resources.activity_list(40)
     rows = {r['id']: r for r in acts}
@@ -6657,22 +6685,23 @@ def check_nav_from_stage_list(tmp):
     from core import eventnav, stagenav
 
     # ---- ① 活动提示条：定点比对准，整块挪走就不认 ----
-    # 2026-12-09 起终端页横幅换版：白色卡片「"嬉闹惊梦"内关卡已开放」，
-    # 模板 510×110，roi 左上角 1280 口径 (97,492) → 1920 口径 (145,738)
+    # 2026-12-16 起 DS 结束：入口换成终端页 ATTENTION 区第一格的「作战已结束」
+    # 卡片（DS_card.png 412×164；roi 左上角 1280 口径 (620,86) → 1920 (930,129)，
+    # 中心 (1137, 211)）。整块插画 + 灰条一起认，左栏数字倒计时不抠进来
     ok, sc, ex, ey = eventnav._entry_here(
-        _fake_screen(tmp, [(145, 738, 'DS_entry.png')]),
+        _fake_screen(tmp, [(931, 129, 'DS_card.png')]),
         eventnav.ENTRIES['DS']['entry'])
     assert ok and sc < 3, (ok, sc)
-    assert abs(ex - 400) <= 3 and abs(ey - 793) <= 3, (ex, ey)
+    assert abs(ex - 1137) <= 3 and abs(ey - 211) <= 3, (ex, ey)
 
     ok, sc, _, _ = eventnav._entry_here(
-        _fake_screen(tmp, [(700, 300, 'DS_entry.png')]),
+        _fake_screen(tmp, [(700, 300, 'DS_card.png')]),
         eventnav.ENTRIES['DS']['entry'])
-    assert not ok, '提示条挪到别处就不该认'
+    assert not ok, '卡片挪到别处就不该认'
 
-    # 别的页面（活动主页）拿同一片区域去比，分数要高得多
+    # 别的图贴到同一片区域去比，分数要高得多
     ok2, sc2, _, _ = eventnav._entry_here(
-        _fake_screen(tmp, [(145, 738, 'DS_zone.png')]),
+        _fake_screen(tmp, [(931, 129, 'DS_logo.png')]),
         eventnav.ENTRIES['DS']['entry'])
     assert not ok2 and sc2 > eventnav._ENTRY_MAX, (ok2, sc2, sc)
 
@@ -6715,8 +6744,9 @@ def check_nav_from_stage_list(tmp):
     finally:
         stagenav.at_home, eventnav._to_home = old_at_home, old_to_home
 
-    # 在主界面系上：点一次终端大卡就到位（提示条一开始就可见时一次都不点）
-    home = _fake_screen(tmp, [(145, 738, 'DS_entry.png')])
+    # 在主界面系上：点一次终端大卡就到位（入口一开始就可见时一次都不点）
+    # 2026-12-16 起 DS 的入口是终端页 ATTENTION 卡片（DS_card.png），不是横幅了
+    home = _fake_screen(tmp, [(931, 129, 'DS_card.png')])
     del taps[:]
     stagenav.at_home = lambda t: True
     try:
@@ -6727,20 +6757,20 @@ def check_nav_from_stage_list(tmp):
         stagenav.at_home = old_at_home
 
     # ---- ③ 已经在活动地图上 → 不要再回主界面 ----
-    # DS 的 base（美梦时间）活动主页也有，所以判据是 map 锚「小仙女们的赠礼」，
-    # 不是分区节点（2026-12-02 加了 map 字段）。
-    on_ds_map = _fake_screen(tmp, [(100, 848, 'DS_map.png')])
+    # 2026-12-16 DS 结束后 map 锚换成活动主页左下角的活动 logo（DS_logo.png），
+    # 不再是散点关卡图上的「小仙女们的赠礼」（那个只在地图页有）。
+    on_ds_map = _fake_screen(tmp, [(210, 845, 'DS_logo.png')])
     del taps[:], backs[:]
     stagenav.at_home = lambda t: False
     try:
         got = eventnav._near_map(FakeTouch(on_ds_map),
                                  eventnav.ENTRIES['DS'], lambda *_: None)
-        assert got, '地图横幅（小仙女们的赠礼）在，就该判定「已经在活动地图上」'
+        assert got, '活动 logo 在，就该判定「已经在活动地图上」'
         assert not backs, ('在地图上还按了返回键：%s' % backs)
-        # 只认出「美梦时间」= 还在活动主页，不能当成地图（否则 run() 会再点一次）
+        # 只有「美梦时间」节点、没有活动 logo = 不是结束后的那个页面，不能当在图上
         got2 = eventnav._near_map(FakeTouch(on_map),
                                   eventnav.ENTRIES['DS'], lambda *_: None)
-        assert not got2, '活动主页不能判成「已经在活动地图上」'
+        assert not got2, '没有 map 锚的页面不能判成「已经在活动地图上」'
     finally:
         stagenav.at_home = old_at_home
 
@@ -8469,17 +8499,21 @@ def check_multi_account_wake(tmp):
     block = js.split('const CHAT_STARTERS = [', 1)[1].split('];', 1)[0]
     first = block.split('[', 1)[1].split(']', 1)[0]
     assert '你可以帮我干什么' in first, first
+    # 2026-12-16 起当期换成 UR（未许之地·复刻），DS 那套引导全部下线
     assert [x for x in block.split('\n')
-            if '帮我挂 DS-TR-1、DS-1 到 DS-8 的作业集' in x], \
-        '引导卡片没有「DS 作业集」那条'
+            if '帮我挂未许之地（UR）UR-1 到 UR-8 的作业集' in x], \
+        '引导卡片没有「UR 作业集」那条'
     hit = [x for x in block.split('\n')
-           if '帮我清空雪山降临（OS）的活动商店' in x]
-    assert hit, '引导卡片没有「清空 OS 商店」那条'
+           if '帮我清空未许之地（UR）的活动商店' in x]
+    assert hit, '引导卡片没有「清空 UR 商店」那条'
     for w in ('数据增补条', '数据增补', '家具零件'):
         assert w in hit[0], (w, hit[0])
     assert '龙门币' not in hit[0], hit[0]
-    for gone in ('OS-1 到 OS-10', 'OS-EX-', 'OS-S-'):
-        assert gone not in block, ('OS 关卡入口没删干净：%s' % gone)
+    for gone in ('DS-TR-1', 'DS-1 到 DS-8', '星星不愿入睡', 'DS-8'):
+        assert gone not in block, ('DS 引导没删干净：%s' % gone)
+    # 空态文案也别再写「现在的活动是 DS」
+    assert '现在的活动是「未许之地」复刻（UR）' in js, '空态文案没换成 UR'
+    assert '现在的活动是星星不愿入睡' not in js, '空态文案还写着 DS'
 
 
 def check_theme_autostart(tmp):
@@ -9141,6 +9175,8 @@ def main():
                 lambda: check_trust_fill_default(tmp))
         r.check('B99 任务链路图：节点幂等 / 逐关染色 / 失败收尾',
                 lambda: check_task_steps(tmp))
+        r.check('B100 未许之地复刻导航（UR 模板/分区/商店奖励 + DS 结束态收尾）',
+                lambda: check_event_ur(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -9207,7 +9243,7 @@ def check_ds_scatter_story(tmp):
         im.save(buf, 'PNG')
         return buf.getvalue()
 
-    map_f = frame([('DSst1.png', (215, 365)), ('DS_map.png', (100, 848))])
+    map_f = frame([('DSst1.png', (215, 365)), ('DS_logo.png', (210, 845))])
     detail_f = frame([('DSstory.png', (1360, 380))])
     story_f = frame([('DSskip.png', (1660, 48))])
     confirm_f = frame([('DSskipok.png', (1160, 655))])
@@ -9320,11 +9356,12 @@ def check_ds_scatter_story(tmp):
         scatter.time.sleep = old_sleep
 
     # ---- ⑦ 活动主页 ≠ 地图：DS 的 base 在主页也有，不能拿它当锚 ----
+    # 2026-12-16 DS 结束后 map 锚换成主页左下角的活动 logo（DS_logo.png）
     ent = eventnav.ENTRIES['DS']
     assert ent.get('map'), 'DS 要写 map 锚'
-    assert eventnav._on_map(map_f, ent) is True, '地图页必须判成「在地图上」'
+    assert eventnav._on_map(map_f, ent) is True, '活动主页要判成在「活动地图」上'
     assert eventnav._on_map(home_f, ent) is False, \
-        '活动主页没有「小仙女们的赠礼」，不能判成在地图上'
+        '没有活动 logo 的页面不能判成在地图上'
 
 
 def check_ds_order(tmp):
@@ -11676,6 +11713,78 @@ def check_training(tmp):
     assert '--mint-rgb' in css and '--mint-rgb' in themes, '缺 --mint-rgb 三元组'
     assert 'rgba(var(--mint),' not in css, '还有非法的 rgba(var(--mint)) 写法'
     assert '.gs-page-btn.active' in css and 'rgba(var(--mint-rgb)' in css
+
+
+def check_event_ur(tmp):
+    """B100 未许之地复刻（UR）导航 + DS 结束态收尾（2026-12-16）
+
+    用户 2026-12-16：「最新活动已经结束了，最新活动为未许之地复刻」，
+    要普通关 / EX 关 / 活动奖励 / 活动商店四套导航。真机（5554）逐项点过：
+
+      · 入口：终端页左下横幅「<未许之地>活动已开放」（主页右下「作战结束时间
+        2026/12/26 03:59」，商店页「关闭时间 2026/12/30 03:59」）；
+      · 活动主页五个节点：平流层售楼处（商店）、浮空舱检修单（任务奖励）、
+        逃离哥伦比亚（EX 图）、天空生活展会（普通图）、情报凭证（里程碑）；
+      · 资源包 act47side 已有 17 关（UR-1~8 / UR-EX-1~8 / UR-TR-1 / UR-ST-1~3），
+        复刻沿用原活动 id，不加 RERUN_ACTS 会被按原版时间排到十几条之外。
+    """
+    _reset_config(tmp)
+    import datetime
+
+    from core import eventnav, resources, skills
+
+    ent = eventnav.ENTRIES.get('UR') or {}
+    # ---- ① 条目与取值 ----
+    assert ent, '缺 UR（未许之地）活动导航配置'
+    assert ent.get('name') == '未许之地', ent.get('name')
+    assert ent.get('until') == '2026-12-26', ent.get('until')
+    assert ent.get('reprint') is True, 'UR 是复刻活动（前端挂「复刻」、助手先问去年打过吗）'
+    assert not ent.get('closed'), 'UR 正在开，不能标 closed'
+    assert set(ent.get('zones') or {}) == {'base', 'ex'}, ent.get('zones')
+    assert set(ent.get('tools') or {}) == {'shop', 'reward'}, ent.get('tools')
+    assert not ent.get('claim'), '奖励页没有一键领取，不能瞎写 claim'
+    assert not ent.get('map'), '两张图右下都有同名切换按钮，不能写 map 锚'
+
+    # ---- ② 模板齐全 + roi/tap 对得上 ----
+    from PIL import Image as _I
+    specs = ([('entry', ent['entry'])] + list(ent['zones'].items())
+             + list(ent['tools'].items()))
+    for nm, spec in specs:
+        p = eventnav._tpl_path(spec['tpl'])
+        assert p and os.path.isfile(p), ('缺模板', nm, spec)
+        cx = spec['roi'][0] + spec['roi'][2] / 2.0
+        cy = spec['roi'][1] + spec['roi'][3] / 2.0
+        assert abs(cx - spec['tap'][0]) <= 6 and abs(cy - spec['tap'][1]) <= 6, \
+            ('roi 与 tap 对不上', nm, spec)
+        iw, ih = _I.open(p).size
+        assert abs(spec['roi'][2] * 1.5 - iw) <= 4, ('roi 宽与模板不符', nm, spec, iw)
+        assert abs(spec['roi'][3] * 1.5 - ih) <= 4, ('roi 高与模板不符', nm, spec, ih)
+
+    # ---- ③ 指代 / 有效期 / 资源 ----
+    assert eventnav.has('UR-EX-1') and eventnav.has('UR-1')
+    assert not eventnav.is_expired('UR', datetime.date(2026, 12, 26))
+    assert eventnav.is_expired('UR', datetime.date(2026, 12, 27))
+    assert eventnav.match_name('未许之地') == 'UR-1'
+    assert eventnav.match_name('未许之地复刻') == 'UR-1'
+    assert eventnav.match_name('最新活动') == 'UR-1'
+    assert skills.norm_stage('最新活动')[0] == 'UR-1'
+    assert eventnav.active()[0]['prefix'] == 'UR', eventnav.active()
+    assert eventnav.active()[0].get('reprint') is True
+    # DS 已被 UR 顶下去：结束态只留商店 / 奖励
+    ds = eventnav.ENTRIES['DS']
+    assert ds.get('closed') and not ds.get('zones') and ds.get('until') == '2026-12-23'
+    ok, why = eventnav.run(None, 'DS-1')
+    assert not ok and '结束' in why, why
+
+    # ---- ④ 快捷栏：RERUN_ACTS 顶到最前 + 复刻标记 ----
+    assert resources.RERUN_ACTS.get('act47side') == 'UR', resources.RERUN_ACTS
+    assert 'act46side' not in resources.RERUN_ACTS, 'OS 已结束，别再把 OS 顶前面'
+    acts = resources.activity_list(40)
+    assert acts and acts[0].get('prefix') == 'UR', acts[:3]
+    assert acts[0].get('id') == 'act47side' and acts[0].get('reprint') is True, acts[0]
+    assert acts[0].get('count') == 17, ('UR 关数', acts[0])
+    assert not any(r.get('reprint') and r.get('prefix') != 'UR' for r in acts[:3]), \
+        '复刻标记只给当下这一期（UR），否则会顶占快捷栏'
 
 
 if __name__ == '__main__':

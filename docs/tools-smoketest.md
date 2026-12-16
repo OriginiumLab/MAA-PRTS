@@ -1204,3 +1204,25 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 - **前端接线**：`index.html` 里 `#chat-steps` 必须在 `#chat-side-log` **之前**，
   `app.js` 有 `paintSteps` / `sideAddSteps` 且 `pollTask` 把 `steps` 透传给回调，
   `style.css` 有 `.chat-steps` 与 `data-st="ok|fail|run"` 三套配色。
+
+### B100 未许之地复刻导航：UR 模板/分区/商店奖励 + DS 结束态收尾（2026-12-16）
+
+用户口径：DS 结束，当期换成「未许之地」复刻（UR），要普通关 / EX 关 / 活动奖励 /
+活动商店四套导航，前端引导卡片和快捷栏也要跟着换。真机（5554）逐项点过。
+
+- **UR 条目**：横幅入口 `UR_entry.png`（避开「9天」倒计时和进度条）；两个分区
+  `UR_expo.png`（天空生活展会）/ `UR_escape.png`（逃离哥伦比亚）；两个工具
+  `UR_office.png`（平流层售楼处 / 商店）、`UR_ship.png`（浮空舱检修单 / 任务奖励）。
+  `reprint: true`、`until: 2026-12-26`；**不写 `map`**（两张图右下都有同名切换按钮，
+  写了会把主页误判成地图）、**不写 `claim`**（奖励页没有一键领取）。
+- **roi 自检**：`roi` 中心 ≈ `tap`（±6px）、`roi × 1.5 ≈ 模板尺寸`（±4px），
+  换模板忘改 roi 就在这里当场暴露。
+- **指代**：`match_name('未许之地 / 未许之地复刻 / 最新活动') == 'UR-1'`，
+  `skills.norm_stage('最新活动') == ('UR-1', '')`，`active()[0]` 是 UR 且 `reprint`。
+- **快捷栏**：`RERUN_ACTS['act47side'] == 'UR'`、`act46side` 已撤；
+  `activity_list(40)[0]` 是 `act47side`（`reprint: true`、17 关），且复刻标记
+  只给 UR（别再把 OS / DS 顶到最前面）。
+- **DS 结束态**：`closed: true`、`zones: {}`、`until: 2026-12-23`，入口换
+  `DS_card.png`（终端页 ATTENTION 第一格「作战已结束」卡片），`map` 换
+  `DS_logo.png`（活动主页左下角 logo）；`run(None, 'DS-1')` 直接报结束。
+- **前端接线**：`CHAT_STARTERS` 与空态标题/`placeholder` 换成 UR，DS 文案清干净。
