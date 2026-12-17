@@ -1091,7 +1091,7 @@ function actChip(a, news) {
     title="${esc(a.name)}${a.prefix ? ' · ' + esc(a.prefix) : ''}${a.count ? '（' + a.count + ' 关）' : ''}">
     <span class="chip-name">${esc(a.name || a.id)}</span>
     ${a.prefix ? `<em class="chip-code">${esc(a.prefix)}</em>` : ''}
-    ${a.reprint ? '<i class="chip-rerun" title="复刻活动：去年打过的话，今年突袭没有首通奖励"><b>复</b><b>刻</b></i>' : ''}
+    ${a.reprint ? '<i class="chip-rerun" title="复刻活动：去年打过 → 普通照打 + 最后一关 EX 补突袭；没打过 → 全套（含 TR 教学关）"><b>复</b><b>刻</b></i>' : ''}
     ${isNew ? '<i class="chip-new">NEW</i>' : ''}
   </button>`;
 }
@@ -7668,8 +7668,10 @@ const CHAT = {
 
    2026-12-16 用户口径：DS 结束，当期换成 **UR（未许之地·复刻）**，卡片只留
    现在真能跑的。
-   · UR 的作业集（UR-1~8）一条：复刻活动，去年打过的号只补 UR-EX-8 突袭；
-     普通关在「天空生活展会」、EX 关在「逃离哥伦比亚」两张散点图上；
+   · UR 的作业集（UR-1~8）一条：复刻活动（2026-12-17 口径）——去年打过的号
+     普通照打（UR-1~8）+ EX-1~7 普通 + UR-EX-8 普通+突袭；没打过的号要连
+     UR-TR-1 和 EX-1~8 的突袭一起打；普通关在「天空生活展会」、EX 关在
+     「逃离哥伦比亚」两张散点图上；
    · DS 关卡那批（DS-TR-1 / DS-1~8 / EX）**全部删掉**——活动 12/16 03:59
      结束，留着等于点出「活动不在了」；
    · UR 商店（平流层售楼处）留一条「清空 UR 商店」，黑名单沿用用户原话
@@ -7701,8 +7703,9 @@ function chatEmptyHtml() {
         跑歪了把日志发出来，我们照着改。</span>
     </div>
     <p>现在的活动是「未许之地」复刻（UR），下面几条点一下就能跑；不知道能干嘛就先点第一条：</p>
-    <p>UR 是复刻活动：去年打过的话先跟我说一声，只补 UR-EX-8 的突袭；普通关
-      UR-1~8 在「天空生活展会」、EX 关在「逃离哥伦比亚」，都是散点式关卡图。</p>`
+    <p>UR 是复刻活动：去年打过的话先跟我说一声——普通关照打（UR-1~8）、EX-1~7
+      只打普通、UR-EX-8 普通+突袭；没打过的话要连 UR-TR-1 和 EX 突袭一起打。
+      普通关在「天空生活展会」、EX 关在「逃离哥伦比亚」，都是散点式关卡图。</p>`
     + CHAT_STARTERS.map(([label, ask]) =>
       `<button class="chat-chip" data-ask="${esc(ask)}">${esc(label)}</button>`).join('');
 }

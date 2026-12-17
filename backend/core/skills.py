@@ -2321,18 +2321,26 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=True,
     关卡」（见 ``_run_fight_batch`` 的注释）。同一段内换难度（普通 ↔ 突袭）
     不用重导航——MaaCore 拿到 ``is_raid=true`` 自己点「切换突袭难度」。
 
-    **2026-12-10 用户口径（覆盖 2026-11-23 的旧口径）**：
+    **2026-12-17 用户口径（修正 2026-12-10 的复刻口径）**：
 
-    - 新活动的 EX / S 关，**突袭都是必打的**——首通奖励都在突袭那档，漏了
-      就白丢。所以 S 段默认也排普通+突袭（``s_raid=True``）；只有用户明确
-      说「S 不要突袭 / 只要普通」才传 ``s_raid=False``。
-    - 复刻活动：``reprint_done=True``（用户说去年打过了）→ **只补最后一关
-      EX 的突袭**（首通奖励只剩它），普通关 / 其他 EX 关 / S 关都不排。
-      ``reprint_done=False``（去年没打过，或这是新活动）= 和新活动一样全套。
+    - 新活动 / 复刻「去年没打过」：全套——
+      · 普通关**含 TR 教学关**（UR-1、UR-TR-1、UR-2~8）；
+      · EX 每关普通+突袭；S 每关普通+突袭（``s_raid=True`` 默认，用户明说
+        「S 不要突袭 / 只要普通」才传 ``s_raid=False``）。
+    - 复刻「去年打过」（``reprint_done=True``）：**普通照打，只省掉重复的
+      突袭**——
+      · 普通关（**不含 TR 教学关**，去年已过）：UR-1~8 普通；
+      · EX 全部普通（UR-EX-1~7 普通）+ **最后一关 EX 普通+突袭**
+        （UR-EX-8 普通+突袭）；
+      · S 关不排。
+      用户明说「只要普通」传 ``raid='normal'`` 时最后一关的突袭也不排；
+      明说「只打突袭」（``raid='raid'``）时 EX 整段只排突袭。
+      不是复刻活动时忽略这个参数并打一行日志（照新活动全套）。
 
     ``raid='both'`` 时 EX 不再拆「8 关普通一段 + 8 关突袭一段」，而是**合成
     一段、按关卡交错**（EX-1 普 → EX-1 突 → EX-2 普 …）：两档的编队阵容
     常常一模一样，先全普通再全突袭等于把同一套编队来回重做一遍。
+    复刻「去年打过」例外：最后一关单独一段（普通+突袭），前几关只普通。
     """
     from . import eventnav, resources
     res = resources.resolve(keyword)
@@ -2343,10 +2351,13 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=True,
     groups = {}
     for s in stages:
         groups.setdefault(stageplan.kind_of(s.get('code')), []).append(s)
+    # 普通关段含 TR 教学关（2026-12-17：没打过的人要清 UR-TR-1；顺序照资源
+    # 包的流程顺序，UR-TR-1 落在 UR-1 和 UR-2 之间）
+    base_rows = [s for s in stages
+                 if stageplan.kind_of(s.get('code')) in ('base', 'tr')]
     title = res.get('title') or keyword
 
-    # ---- 复刻活动：去年打过 → 只补最后一关 EX 的突袭 ----
-    # 复刻标记有两处来源（同一份事实，别在别处再造一个）：
+    # ---- 复刻活动判定（两处来源，同一份事实，别在别处再造一个）----
     #   · 导航条目的 ``reprint``（要能挂就必须标导航，主路径）
     #   · ``resources.RERUN_ACTS``（包里没有「是不是复刻」字段，只能按 id 记）
     prefix = eventnav.prefix_of(stages[0].get('code'))
@@ -2357,18 +2368,70 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=True,
             log('「%s」不是复刻活动，「去年打过」按不适用处理：照新活动全套排'
                 % title)
         else:
+            # 去年打过：普通照打（不含 TR 教学关）+ EX 全部普通 + 最后一关
+            # EX 普通+突袭；S 关不排（2026-12-17 口径，UR 为例：UR-1~8 普通
+            # + UR-EX-1~7 普通 + UR-EX-8 普通+突袭）
             exs = groups.get('ex') or []
-            if not exs:
-                raise ValueError('「%s」没有 EX 关，没法只补最后一关突袭' % title)
-            last = max(exs, key=lambda s: _stage_no(s.get('code')))
-            log('复刻活动：去年打过 → 只补 %s 的突袭（普通关、其它 EX 关、'
-                'S 关都不排）' % last['code'])
-            return ([{'name': last['code'] + '·突袭', 'codes': [last['code']],
-                      'nav': last['code'], 'variant': 'raid'}], title)
+            last_ex = (max(exs, key=lambda s: _stage_no(s.get('code')))
+                       if exs else None)
+            last_up = str((last_ex or {}).get('code') or '').upper()
+            out = []
+            for k in (tiers or ['base', 'ex', 's']):
+                label = _SWEEP_TIER_CN.get(k, k.upper())
+                if k == 'base':
+                    # 去年打过的人 TR 教学关已经过完，不再排
+                    rows = groups.get('base') or []
+                    if rows:
+                        codes = [s['code'] for s in rows]
+                        out.append({'name': label, 'codes': codes,
+                                    'nav': codes[0], 'variant': 'normal'})
+                elif k == 'ex':
+                    if not exs:
+                        continue
+                    codes = [s['code'] for s in exs]
+                    if raid in ('normal', 'raid'):
+                        # 用户明说只要普通 / 只要突袭：整段照原话走，别替他加档
+                        out.append({'name': label if raid == 'normal'
+                                            else label + '·突袭',
+                                    'codes': codes, 'nav': codes[0],
+                                    'variant': raid})
+                        continue
+                    others = [s['code'] for s in exs
+                              if s['code'].upper() != last_up]
+                    if others:
+                        out.append({'name': label, 'codes': others,
+                                    'nav': others[0], 'variant': 'normal'})
+                    if last_ex is not None:
+                        out.append({
+                            'name': (label + '·末关普通+突袭' if others
+                                     else label + '·普通+突袭'),
+                            'codes': [last_ex['code']],
+                            'nav': last_ex['code'], 'variant': 'both'})
+                elif k == 's':
+                    if groups.get('s'):
+                        log('复刻活动：去年打过，S 关不排（要补请单独点名）')
+                else:
+                    rows = groups.get(k) or []
+                    if rows:
+                        codes = [s['code'] for s in rows]
+                        out.append({'name': label, 'codes': codes,
+                                    'nav': codes[0], 'variant': 'normal'})
+            bits = ['普通关（不含 TR 教学关）照打']
+            if exs:
+                if raid == 'normal':
+                    bits.append('EX 只打普通（用户明说要普通，不补突袭）')
+                elif raid == 'raid':
+                    bits.append('EX 只打突袭（用户原话）')
+                else:
+                    bits.append('EX 全部普通 + %s 再补突袭' % last_ex['code'])
+            if groups.get('s'):
+                bits.append('S 关不排')
+            log('复刻活动：去年打过 → ' + '；'.join(bits))
+            return out, title
 
     out = []
     for k in (tiers or ['base', 'ex', 's']):
-        rows = groups.get(k) or []
+        rows = (base_rows if k == 'base' else groups.get(k)) or []
         if not rows:
             continue
         codes = [s['code'] for s in rows]
@@ -2400,7 +2463,6 @@ def _sweep_segments(keyword, log, tiers=None, raid='both', s_raid=True,
                         'variant': 'normal'})
     return out, title
 
-
 @skill("sweep", "一键扫图：普通→突袭→S 逐段导航挂机（失败自动换作业）",
        needs_game=True, aliases=("扫图",))
 def skill_sweep(params, log, tid=None):
@@ -2420,8 +2482,9 @@ def skill_sweep(params, log, tid=None):
     首通奖励都在那档）；只有用户明说「S 不要突袭」才传 ``sRaid=false``。
 
     **复刻活动**（导航标了 ``reprint``）：用户说去年打过 → 传
-    ``reprintDone=true``，只补最后一关 EX 的突袭（奖励只剩它）；去年没打过
-    → 不传，和新活动一样全套。
+    ``reprintDone=true``——普通照打（不含 TR 教学关）+ EX 全部普通 + 最后
+    一关 EX 再补突袭（UR：UR-1~8 普通 + UR-EX-1~7 普通 + UR-EX-8 普通+
+    突袭；S 不排）；去年没打过 → 不传，和新活动一样全套（含 TR 教学关）。
     """
     raw = (params.get('stage') or params.get('keyword') or '').strip()
     if not raw:

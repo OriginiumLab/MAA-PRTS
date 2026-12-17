@@ -4198,7 +4198,8 @@ def check_battle_retry(tmp):
     ④ skill_sweep 的分段顺序：普通关 → EX 普通 → EX 突袭 → S 关
     ⑤ S 段默认也打突袭（2026-12-10 新口径：S 突袭必打），只有
        s_raid=False 才只普通
-    ⑥ 复刻活动去年打过 → 只补最后一关 EX 的突袭
+    ⑥ 复刻活动（2026-12-17 口径）：没打过全套（含 TR 教学关）；去年打过 →
+       普通照打（不含 TR）+ EX 全部普通 + 最后一关 EX 再补突袭
     """
     _reset_config(tmp)
     from core import copilot, maaplan, resources, skills
@@ -4363,20 +4364,27 @@ def check_battle_retry(tmp):
         segs5, _ = skills._sweep_segments('SV', lambda *_: None, s_raid=False)
         assert [s['variant'] for s in segs5] == ['normal', 'both', 'normal'], segs5
 
-        # ⑥ 复刻活动：去年打过 → 只补最后一关 EX 的突袭（OS 是复刻）
+        # ⑥ 复刻活动（2026-12-17 口径）：去年打过 → 普通照打（不含 TR 教学关）
+        # + EX 全部普通 + 最后一关 EX 再补突袭；没打过 → 全套（含 TR 教学关）
         resources.resolve = lambda kw: {
             'mode': 'activity', 'title': '雪山降临1101', 'stages': [
                 {'code': 'OS-1', 'story': False},
+                {'code': 'OS-TR-1', 'story': False},
                 {'code': 'OS-EX-2', 'story': False},
                 {'code': 'OS-EX-8', 'story': False},
                 {'code': 'OS-S-1', 'story': False}]}
         segs6, _ = skills._sweep_segments('OS', lambda *_: None,
                                           reprint_done=True)
         assert [(s['name'], s['variant'], s['codes']) for s in segs6] == [
-            ('OS-EX-8·突袭', 'raid', ['OS-EX-8'])], segs6
-        # 去年没打过 = 新活动口径：EX / S 都普通+突袭
+            ('普通关', 'normal', ['OS-1']),
+            ('EX 关', 'normal', ['OS-EX-2']),
+            ('EX 关·末关普通+突袭', 'both', ['OS-EX-8'])], segs6
+        # 去年没打过 = 新活动口径：普通关含 TR 教学关，EX / S 都普通+突袭
         segs6b, _ = skills._sweep_segments('OS', lambda *_: None)
-        assert [s['variant'] for s in segs6b] == ['normal', 'both', 'both'], segs6b
+        assert [(s['name'], s['variant'], s['codes']) for s in segs6b] == [
+            ('普通关', 'normal', ['OS-1', 'OS-TR-1']),
+            ('EX 关·普通+突袭', 'both', ['OS-EX-2', 'OS-EX-8']),
+            ('S 关·普通+突袭', 'both', ['OS-S-1'])], segs6b
         # 不是复刻（DS 没标 reprint）：「去年打过」不生效，仍按全套排
         resources.resolve = lambda kw: {
             'mode': 'activity', 'title': '星星不愿入睡', 'stages': [
@@ -9177,6 +9185,8 @@ def main():
                 lambda: check_task_steps(tmp))
         r.check('B100 未许之地复刻导航（UR 模板/分区/商店奖励 + DS 结束态收尾）',
                 lambda: check_event_ur(tmp))
+        r.check('B101 复刻活动排单口径修正（打过照打普通 + EX 末关突袭 / 没打过含 TR 全套）',
+                lambda: check_event_reprint_rule(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -11786,6 +11796,67 @@ def check_event_ur(tmp):
     assert not any(r.get('reprint') and r.get('prefix') != 'UR' for r in acts[:3]), \
         '复刻标记只给当下这一期（UR），否则会顶占快捷栏'
 
+
+
+def check_event_reprint_rule(tmp):
+    """B101 复刻活动「去年打过 / 没打过」排单口径（2026-12-17 用户口径）
+
+    用户 2026-12-17 截图反馈：助手以为打过只需要打 UR-EX-8 的突袭，实际——
+      · 打过：UR-1~UR-8 普通 + UR-EX-1~UR-EX-7 普通 + UR-EX-8 普通+突袭；
+      · 没打过：UR-1、UR-TR-1、UR-2~8 + UR-EX-1~UR-EX-8 普通+突袭。
+    旧口径「打过 → 只补最后一关 EX 的突袭」作废（2026-12-10 那条只有后半句
+    「EX-8 补突袭」对，普通关和 EX 普通全被误删了）。
+    """
+    _reset_config(tmp)
+    from core import skills
+
+    log = []
+    # ---- ① 没打过（默认 / 新活动）：普通关含 TR 教学关，EX 全部普通+突袭 ----
+    segs, title = skills._sweep_segments('UR', log.append)
+    assert title.startswith('未许之地'), title
+    assert [(s['name'], s['variant'], s['codes']) for s in segs] == [
+        ('普通关', 'normal',
+         ['UR-1', 'UR-TR-1', 'UR-2', 'UR-3', 'UR-4', 'UR-5', 'UR-6', 'UR-7',
+          'UR-8']),
+        ('EX 关·普通+突袭', 'both',
+         ['UR-EX-%d' % i for i in range(1, 9)])], segs
+
+    # ---- ② 去年打过：普通照打（不含 TR）+ EX 全部普通 + UR-EX-8 普通+突袭 ----
+    log2 = []
+    segs2, _ = skills._sweep_segments('UR', log2.append, reprint_done=True)
+    assert [(s['name'], s['variant'], s['codes']) for s in segs2] == [
+        ('普通关', 'normal', ['UR-%d' % i for i in range(1, 9)]),
+        ('EX 关', 'normal', ['UR-EX-%d' % i for i in range(1, 8)]),
+        ('EX 关·末关普通+突袭', 'both', ['UR-EX-8'])], segs2
+    assert any('去年打过' in x and 'UR-EX-8' in x for x in log2), log2
+    assert all('UR-TR-1' not in c for s in segs2 for c in s['codes']), segs2
+
+    # ---- ③ 打过 + 用户明说只要普通：最后一关的突袭也不补 ----
+    segs3, _ = skills._sweep_segments('UR', lambda *_: None,
+                                      reprint_done=True, raid='normal')
+    assert [(s['variant'], s['codes'][0], len(s['codes'])) for s in segs3] == [
+        ('normal', 'UR-1', 8), ('normal', 'UR-EX-1', 8)], segs3
+
+    # ---- ④ 打过 + 只挑 EX 段：仍只补最后一关突袭 ----
+    segs4, _ = skills._sweep_segments('UR', lambda *_: None,
+                                      reprint_done=True, tiers=['ex'])
+    assert [(s['name'], s['variant'], s['codes']) for s in segs4] == [
+        ('EX 关', 'normal', ['UR-EX-%d' % i for i in range(1, 8)]),
+        ('EX 关·末关普通+突袭', 'both', ['UR-EX-8'])], segs4
+
+    # ---- ⑤ 助手提示词 / 前端文案同步（旧口径「只补最后一关 EX 突袭」清干净）----
+    base = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    agent_src = open(os.path.join(base, 'backend', 'core', 'agent.py'),
+                     encoding='utf-8').read()
+    assert '只补最后一关' not in agent_src and '只补 **最后一关' not in agent_src
+    assert '只补 **EX-8 的突袭**' not in agent_src
+    assert 'UR-1、UR-TR-1、UR-2~8' in agent_src, '没写清没打过要含 TR-1'
+    assert 'UR-EX-8 普通+突袭' in agent_src, '没写清打过要打 UR-EX-8 普通+突袭'
+    js = open(os.path.join(base, 'frontend', 'app.js'),
+              encoding='utf-8').read()
+    assert '只补 UR-EX-8 的突袭' not in js, '前端空态还写着旧口径'
+    assert 'UR-TR-1' in js and 'UR-EX-8' in js, '前端空态没把两种口径写清'
 
 if __name__ == '__main__':
     sys.exit(main())

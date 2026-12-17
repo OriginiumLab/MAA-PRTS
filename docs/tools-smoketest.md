@@ -162,10 +162,12 @@ MaaCore 拿到 `is_raid=true` 会自己点 `ChangeToRaidDifficulty` 切难度，
   normal；`tiers=['ex']` 只出一段 `EX 关·普通+突袭`；剧情关（ST）不进计划；
   只有 `s_raid=False`（用户明说「S 不要突袭」）S 段才回到 normal；`raid='raid'`
   时 S 段也是 raid
-- `_sweep_segments(reprint_done=True)`（复刻活动，OS 标了 `reprint`）→ 只剩
-  一段 `OS-EX-8·突袭`（去年打过，首通奖励只剩最后一关 EX 的突袭）；不是复刻
-  活动（DS）时忽略该参数、仍排全套；`_select_ops(raid='auto')` 对活动 EX/S 关
-  排 `normal+raid` 两条，`raid='normal'` 只排普通
+- `_sweep_segments(reprint_done=True)`（复刻活动，OS 标了 `reprint`）→ 普通
+  照打（不含 TR 教学关）+ EX 全部普通 + 最后一关 EX 普通+突袭（2026-12-17
+  口径，B43 ⑥ 已改三段：`普通关` / `EX 关` / `EX 关·末关普通+突袭`）；没打过
+  的默认计划普通关**含 TR 教学关**；不是复刻活动（DS）时忽略该参数、仍排
+  全套；`_select_ops(raid='auto')` 对活动 EX/S 关排 `normal+raid` 两条，
+  `raid='normal'` 只排普通
 
 ### B44 当期活动导航（2026-11-19）
 
@@ -1226,3 +1228,26 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
   `DS_card.png`（终端页 ATTENTION 第一格「作战已结束」卡片），`map` 换
   `DS_logo.png`（活动主页左下角 logo）；`run(None, 'DS-1')` 直接报结束。
 - **前端接线**：`CHAT_STARTERS` 与空态标题/`placeholder` 换成 UR，DS 文案清干净。
+
+### B101 复刻活动排单口径修正：打过照打普通 + EX 末关突袭 / 没打过含 TR 全套（2026-12-17）
+
+用户截图报：助手以为复刻活动「去年打过」只需要打 UR-EX-8 的突袭，实际口径是
+（UR 未许之地复刻）：
+
+- **打过**：UR-1~UR-8 普通 + UR-EX-1~UR-EX-7 普通 + UR-EX-8 普通+突袭；
+- **没打过**：UR-1、UR-TR-1、UR-2~8 + UR-EX-1~UR-EX-8 普通+突袭。
+
+**改动**：
+
+- `skills._sweep_segments`：默认（没打过 / 新活动）普通关段并入 TR 教学关
+  （`base_rows` 含 `stageplan.kind_of == 'tr'`，顺序照资源包，UR-TR-1 落在
+  UR-1 / UR-2 之间）；`reprint_done=True` 分支改为「普通关（不含 TR）+ EX 前
+  几关普通 + 最后一关 EX `both`（`EX 关·末关普通+突袭`）+ S 不排」；`raid`
+  显式传 `normal` / `raid` 时整段 EX 照原话走。
+- 助手提示词（`agent.py` 工具描述 / `reprintDone` schema / `currentHint` /
+  常见对话 / 多账号示例 / 详细口径）与文档全部改成新口径；前端空态说明、
+  `.chip-rerun` title、引导卡片注释同步（旧「只补 UR-EX-8 的突袭」清掉）。
+- B101 断言：真实 UR 资源下默认 = 普通关 `[UR-1, UR-TR-1, UR-2~8]` + `EX 关·
+  普通+突袭`；`reprint_done=True` = 普通关 `[UR-1~8]` + `EX 关 [UR-EX-1~7]` +
+  `EX 关·末关普通+突袭 [UR-EX-8]`；`raid='normal'` 连最后一关突袭也不补；
+  `tiers=['ex']` 只出两段 EX；`agent.py` / `app.js` 里旧口径文案不再残留。
