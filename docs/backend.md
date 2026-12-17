@@ -3239,3 +3239,38 @@ CDK 的存法和内置助手的 `agent.key` 完全一致：`vault.protect()` →
 **故意跳过要写清楚**：`noSwitch`（用户说不用切号）、`assumeStageList`（直跑，
 界面已在关卡列表）都不跑那一步，但会补一个 `skip` 节点说明「按用户要求」——
 链上少一段跟「程序漏了唤醒」在界面上长得一样，必须能区分。
+
+### 所有任务都有进度 + 翻车只重挂翻车分区（2026-12-17）
+
+用户截图反馈两件事：① UR-7 翻车后脚本没换作业重挂 UR-7，反而导航去 EX 挂 EX；
+② 链路图时有时没有，「所有任务都要有进度」。
+
+**翻车分区**：
+
+- `_run_tail` 每段 `_wait_run` 回来后看 `eng.chains[seg_mark:]`：有 `ok=False`
+  的链就置 `state['seg_aborted'] = True` 并 **break**，不会接着跨分区导航去挂
+  后面的段（交给 `_retry_failed` 换作业重挂这一关）。
+- `_retry_failed` 每段同样看链结果，这一段又报错就 break，不往下一个分区跑；
+  首段（`si == 0`）有 `conn` 时也按 `seg['from']` 导航一次，避免上一轮界面残留
+  在别的分区时把 UR-7 排到 EX 地图上。
+
+**每个任务入口都有节点**：
+
+- `tasks.namespace(prefix, label)` 上下文管理器 + `_step` 的前缀参数；多账号共用
+  一个 tid 时每个号套 `acct:<file>` 前缀和 `[昵称] ` 标签；`step_factory(tid)`
+  在创建时把当前命名空间记死（MaaCore 回调线程拿不到线程局部变量）。
+- `tasks._run_group`（skills）每号 `acct` 节点；`skills._call_skill` 每个 skill
+  自动留 `sk:<name>` 节点；`run_batch` / `run_skill` / `run_custom` / `run_plan`
+  / `apply`（maaplan 与 maa）/ `_run_tail` 等均有首尾节点。
+- 刷新练度（`accounts.start_refresh` + `updater.sync_one/sync_many`，每 token
+  `sync:*`、每角色 `role:*`）、抽卡同步（`gacha.start_sync`）、签到
+  （`signin.start`）、一键长草（`daily.run_async`）、多账号写配置与挂机
+  （`multiacct.apply/run`，每号 `m:*` 命名空间 + `mapply*` / `mrun*`）、
+  助手建号（`agent`）、多账号 API（`api_multi_apply`）都打了节点。
+- `tasks.finish`：失败时把**最新** `run` 节点染红并写错误首行、更早的 `run` 改
+  `skip`「已中断」；正常结束时把残留 `run` 改 `ok`；一个节点都没有时兜底补一条
+  `task` 节点（ok/fail），保证不是空白。
+- **多开子进程镜像**：`multiproc.run_group` 把 `debug/tasks/<tid>-g<idx>.steps`
+  路径写进 payload，`skillworker.main` 对子任务 `tasks.set_mirror(wtid, ...)`，
+  `tasks._step` / `finish` 原子写快照；父进程在 tail 循环里
+  `tasks.mirror_steps(stepsp, tid)` 并进自己的 `steps`。

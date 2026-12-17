@@ -1251,3 +1251,19 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
   普通+突袭`；`reprint_done=True` = 普通关 `[UR-1~8]` + `EX 关 [UR-EX-1~7]` +
   `EX 关·末关普通+突袭 [UR-EX-8]`；`raid='normal'` 连最后一关突袭也不补；
   `tiers=['ex']` 只出两段 EX；`agent.py` / `app.js` 里旧口径文案不再残留。
+
+### B102 翻车只重挂翻车分区 + 所有任务都有进度节点（2026-12-17）
+
+用户截图反馈：① UR-7 失败后脚本没换作业重挂 UR-7，反而重新导航 EX 区挂 EX；
+② 链路图时有时没有，要求所有任务都有进度。
+
+- `_run_tail`：第一段（UR/base）链 `ok=False` 时 `state['seg_aborted'] = True`
+  并 break，不调 `_leave_result` / 不导航 `UR-EX-1` / 不 append 第二段。
+- `_retry_failed`（带 `conn`）：首段重挂前 `_nav_step` 到 `seg['from']`（UR-7），
+  首段链又失败则 break，不往 EX 段导航；日志出现「后面的段先不跑」。
+- `tasks`：`namespace` 叠前缀/标签（含嵌套）、`step_factory` 创建时捕获命名
+  空间、`finish` 正常清 `run` / 失败只染最新 `run` 且更早的改 `skip` / 空任务
+  兜底 `task` 节点、`set_mirror` + `mirror_steps` 父子进程合并。
+- `skills._call_skill` 自动打 `sk:<name>` 节点；各入口（accounts/updater/gacha/
+  signin/daily/multiacct/agent/api/maa/maaplan/multiproc/skillworker）源码钉住
+  有打点；`app.js` 的 `pollTask` 自动 `sideTaskWatch(tid)` 挂进右栏链路图。

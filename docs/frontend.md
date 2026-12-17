@@ -763,6 +763,12 @@ hover 全被打断）。
 最大的），切号重画时 `chatSideSwitch` 会连 `paintSteps()` 一起调；`/api/tasks`
 的返回里带 `steps`，所以切走再切回来还能看到上一轮链。
 
+**所有任务都挂进右栏（2026-12-17）**：`pollTask` 每次收到任务（包括「写配置 /
+刷新练度 / 抽卡同步 / 签到 / 多账号挂机」这些只开自己弹窗的入口）都会检查
+`CHAT.sideTasks`，没有就 `sideTaskWatch(tid)` 挂一条独立轮询。这样即使弹窗被
+关掉，链路图也会一直跟到任务结束，不会停在停在半截的「进行中」节点上；
+`sideTaskWatch` 自己先 `add(tid)` 再调 `pollTask`，所以不会递归。
+
 跟着进度滚：`paintSteps` 末尾把 `.step[data-st="run"]` 滚到可视区中间（用
 `offsetTop`，所以 `.chat-steps` 要 `position: relative`）；没有 run 节点且用户
 本来就在底部时才贴底。

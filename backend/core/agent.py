@@ -1262,6 +1262,9 @@ def _tool_apply_plan(args, session=None):
         [a for a in plan['accounts'] if a.get('ops')]),
         owners=[a.get('file') for a in plan['accounts'] if a.get('file')])
     def go():
+        tasks.step(tid, 'tool:apply', '多账号挂机', 'run',
+                   '%d 个账号%s' % (len(plan.get('accounts') or []),
+                                    '' if start else '（只写配置）'))
         try:
             res = multiacct.apply(plan, tid)
             tasks.log(tid, '开始跑 %d 个账号…' % len(res['profiles']))
@@ -1271,6 +1274,7 @@ def _tool_apply_plan(args, session=None):
             else:
                 tasks.finish(tid, result=res)
         except Exception as e:
+            tasks.step(tid, 'tool:apply', None, 'fail', str(e)[:60])
             tasks.finish(tid, error='%s: %s' % (type(e).__name__, e),
                          result={'traceback': traceback.format_exc()})
     threading.Thread(target=go, daemon=True, name='agent-apply').start()
@@ -1740,6 +1744,8 @@ def _start_build(payload):
                        owners=[r.get('file') for r in rows if r.get('file')])
 
     def go():
+        tasks.step(tid, 'build', '挂机（直连 MaaCore）', 'run',
+                   '%d 个账号' % len(rows))
         try:
             res = maaplan.run_plan(rows, {
                 'tasks': payload['tasks'],

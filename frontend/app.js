@@ -2211,6 +2211,16 @@ function pollTask(tid, root, sel, onNew) {
     };
     /* 链路图节点：单独一条通道，别混进日志行里（日志要用原文，节点要用状态） */
     const steps = (t) => {
+      // 所有后台任务（弹窗里轮询的写配置 / 同步 / 签到 / 刷新练度）都自动挂进
+      // 右栏「任务进度」：用户 2026-12-17「链路显示时有时没有，所有任务都要
+      // 有进度」——以前只有助手 tool_result 那条路会 sideTaskWatch，其它轮询
+      // 只写自己的弹窗，右栏一块空白。sideTaskWatch 自带独立轮询直到任务结束，
+      // 弹窗关掉也不会停在「进行中」的旧节点上。
+      if (tid && !CHAT.sideTasks.has(tid) && typeof sideTaskWatch === 'function') {
+        sideTaskWatch(tid);
+      }
+      const st = tid ? CHAT.side.tasks.get(tid) : null;
+      if (st && t && t.title && st.name === '任务') st.name = t.title;
       if (onNew && t && t.steps) onNew([], '', t.owners || [], t.steps);
     };
     const tick = async () => {

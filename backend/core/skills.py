@@ -2248,11 +2248,18 @@ def skill_weekly(params, log, tid=None):
         if story:
             # 冲掉攒着的战斗批次，先过剧情
             if batch:
-                _run_fight_batch(batch, params, file, log, done)
+                _run_fight_batch(batch, params, file, log, done, tid)
                 batch = []
             log('—— 过剧情关 %s ——' % code)
-            skill_skip_story({'stage': code, 'account': file,
-                              'accountName': params.get('accountName')}, log)
+            tasks.step(tid, 'story:%s' % code, '过剧情 · %s' % code, 'run')
+            try:
+                skill_skip_story({'stage': code, 'account': file,
+                                  'accountName': params.get('accountName')}, log,
+                                 tid=tid)
+            except Exception as e:              # noqa: BLE001
+                tasks.step(tid, 'story:%s' % code, None, 'fail', str(e)[:60])
+                raise
+            tasks.step(tid, 'story:%s' % code, None, 'ok')
             done.append(code)
         else:
             # **跨分区必须断批**：基础关和 EX 是两张地图，MAA 的 Copilot 只认
@@ -2260,16 +2267,16 @@ def skill_weekly(params, log, tid=None):
             # 以前只按 ST 关断批，活动没有 ST 时整个活动挤成一批，EX 全废。
             k = stageplan.kind_of(code)
             if batch and k != cur_kind:
-                _run_fight_batch(batch, params, file, log, done)
+                _run_fight_batch(batch, params, file, log, done, tid)
                 batch = []
             batch.append(code)
             cur_kind = k
     if batch:
-        _run_fight_batch(batch, params, file, log, done)
+        _run_fight_batch(batch, params, file, log, done, tid)
     return {'ok': True, 'stages': done, 'account': file}
 
 
-def _run_fight_batch(batch, params, file, log, done):
+def _run_fight_batch(batch, params, file, log, done, tid=None):
     # **周目必须先自己走到位**：老的常驻活动 MAA 资源里没有寻路配置，Copilot
     # 的 ClickStageName 只在「已经在正确分区的地图上」时才 OCR 得到关卡名；
     # 直跑的话 EX / S 批次会一直报「找不到关卡」。所以每个批次开打前导航一次
@@ -2278,14 +2285,15 @@ def _run_fight_batch(batch, params, file, log, done):
         log('—— 导航到 %s ——' % batch[0])
         try:
             skill_navigate({'stage': batch[0], 'account': file,
-                            'accountName': params.get('accountName')}, log)
+                            'accountName': params.get('accountName')}, log,
+                           tid=tid)
         except Exception as e:
             raise RuntimeError('周目导航到 %s 失败：%s' % (batch[0], e))
     log('—— 自动战斗 %s ——' % ' '.join(batch))
     r = skill_fight({'stages': batch, 'account': file,
                      'mode': params.get('mode') or 'copy',
                      'noNav': True,          # 导航已经由上面做过
-                     'accountName': params.get('accountName')}, log)
+                     'accountName': params.get('accountName')}, log, tid=tid)
     done.extend(r.get('stages') or [])
     # 打不了就停，别把后面的批次继续排下去：周目是按解锁顺序走的，这一关
     # 过不去，后面同活动的 EX / S 全是灰的，排了也是白跑（用户实测 8 分钟
@@ -2995,81 +3003,94 @@ def _run_group(g, step_list, names, log, results, lock, tid=None):
         plog('=== 第 %d/%d 个号（%s %s）==='
              % (i, len(g['files']), g['address'] or '默认模拟器',
                 ('切号 ' + tail) if tail else '不切号'))
-        if maacore.stop_requested(f):
-            # 用户已经叫停这个号（还没轮到它）：别叫醒它，也别占着模拟器
-            plog('这个号已经被叫停，跳过')
-            with lock:
-                results[f] = {'ok': False, 'name': nm, 'error': '用户停止'}
-            continue
-        if any(n in _NEEDS_GAME for n, _ in step_list):
-            # 按这个号自己的档案判断模拟器开没开（多开时每份档案
-            # 连的是不同的模拟器，不能一律看全局那份）。
-            # 组只保证「同一台设备串行」，组里可能混着绑不同 MAA 目录的号
-            # （2026-11-26），所以目录/档案也按号取，别用组的。
-            mine = _maa_dir_of(f) or g['dir']
-            prof = g.get('profile') or ''
-            try:
-                from . import acctbind
-                prof = acctbind.profile_of(f) or prof
-            except Exception:
-                pass
-            # 地址先按「绑定 > 点名 > 档案」定下来：钉死的地址不在线直接
-            # 判这个号失败，**不许**换成在线的那台（否则会串到隔壁那台）。
-            addr, _src, bad = device_of(f, mine, prof or None)
-            if bad:
-                with lock:
-                    results[f] = {'ok': False, 'name': nm,
-                                  'error': '模拟器不对：%s' % bad}
-                plog('跳过这个号：%s' % bad)
-                continue
-            _set_addr(f, addr)
-            if addr:
-                plog('模拟器 %s' % addr)
-            ok, why = envcheck.ensure(
-                plog, maa_dir=mine,
-                profile=prof or None,
-                address=addr or None)
-            if not ok:
-                with lock:
-                    results[f] = {'ok': False, 'name': nm,
-                                  'error': '环境没准备好：%s' % why}
-                continue
-        acc_res = []
-        for j, (name, p) in enumerate(step_list, 1):
+        ns_lab = '[%s] ' % (nm or f)
+        with tasks.namespace('acct:%s' % f, ns_lab):
+            tasks.step(tid, 'acct', '开跑（%s）' % (nm or f), 'run',
+                       '模拟器 %s' % (g.get('address') or '默认'))
             if maacore.stop_requested(f):
-                # 「停这一个号」只停它自己的步骤，后面排队等着的号照跑
-                plog('用户按了停止，这个号剩下的 %d 步不跑了'
-                     % (len(step_list) - j + 1))
-                acc_res.append({'skill': name, 'ok': False, 'why': '用户停止'})
-                break
-            p = dict(p or {})
-            p.setdefault('account', f)
-            if tail:
-                p.setdefault('accountName', tail)
-            plog('---- %d/%d %s ----' % (j, len(step_list),
-                                         SKILLS[name][0]))
-            # 单账号批量也走同一条前置：界面不在主页就按返回键走回来（多账号
-            # 的步骤被盖了 switch=true，_home_check_on 直接返回 False）
-            if _home_check_on(name, p):
+                # 用户已经叫停这个号（还没轮到它）：别叫醒它，也别占着模拟器
+                with lock:
+                    results[f] = {'ok': False, 'name': nm, 'error': '用户停止'}
+                tasks.step(tid, 'acct', None, 'skip', '用户停止')
+                plog('这个号已经被叫停，跳过')
+                continue
+            if any(n in _NEEDS_GAME for n, _ in step_list):
+                # 按这个号自己的档案判断模拟器开没开（多开时每份档案
+                # 连的是不同的模拟器，不能一律看全局那份）。
+                # 组只保证「同一台设备串行」，组里可能混着绑不同 MAA 目录的号
+                # （2026-11-26），所以目录/档案也按号取，别用组的。
+                mine = _maa_dir_of(f) or g['dir']
+                prof = g.get('profile') or ''
                 try:
-                    hr = ensure_home(f, plog, tid, tail=tail)
-                    plog('%s（不会整段重启客户端）'
-                         % (hr.get('detail') or '界面检查通过'))
-                except Exception as e:          # noqa: BLE001
-                    plog('界面检查没做成（%s），这一步自己处理界面' % e)
-            try:
-                r = _call_skill(name, p, plog, tid)
-                acc_res.append({'skill': name, 'ok': True,
-                                'result': _digest(r)})
-            except Exception as e:              # noqa: BLE001
-                plog('这一步没成功：%s: %s' % (type(e).__name__, e))
-                acc_res.append({'skill': name, 'ok': False,
-                                'why': '%s: %s' % (type(e).__name__, e)})
-                # 唤醒失败 / 领奖失败不该拖垮整条链，但打关失败之后的
-                # 领奖、搬商店往往也没意义——继续跑，结果里如实标红
-        with lock:
-            results[f] = {'ok': all(x['ok'] for x in acc_res),
-                          'name': nm, 'steps': acc_res}
+                    from . import acctbind
+                    prof = acctbind.profile_of(f) or prof
+                except Exception:
+                    pass
+                # 地址先按「绑定 > 点名 > 档案」定下来：钉死的地址不在线直接
+                # 判这个号失败，**不许**换成在线的那台（否则会串到隔壁那台）。
+                addr, _src, bad = device_of(f, mine, prof or None)
+                if bad:
+                    with lock:
+                        results[f] = {'ok': False, 'name': nm,
+                                      'error': '模拟器不对：%s' % bad}
+                    tasks.step(tid, 'acct', None, 'fail',
+                               '模拟器不对：%s' % str(bad)[:50])
+                    plog('跳过这个号：%s' % bad)
+                    continue
+                _set_addr(f, addr)
+                if addr:
+                    plog('模拟器 %s' % addr)
+                ok, why = envcheck.ensure(
+                    plog, maa_dir=mine,
+                    profile=prof or None,
+                    address=addr or None)
+                if not ok:
+                    with lock:
+                        results[f] = {'ok': False, 'name': nm,
+                                      'error': '环境没准备好：%s' % why}
+                    tasks.step(tid, 'acct', None, 'fail',
+                               '环境没准备好：%s' % str(why)[:50])
+                    continue
+            acc_res = []
+            for j, (name, p) in enumerate(step_list, 1):
+                if maacore.stop_requested(f):
+                    # 「停这一个号」只停它自己的步骤，后面排队等着的号照跑
+                    plog('用户按了停止，这个号剩下的 %d 步不跑了'
+                         % (len(step_list) - j + 1))
+                    acc_res.append({'skill': name, 'ok': False, 'why': '用户停止'})
+                    break
+                p = dict(p or {})
+                p.setdefault('account', f)
+                if tail:
+                    p.setdefault('accountName', tail)
+                plog('---- %d/%d %s ----' % (j, len(step_list),
+                                             SKILLS[name][0]))
+                # 单账号批量也走同一条前置：界面不在主页就按返回键走回来（多账号
+                # 的步骤被盖了 switch=true，_home_check_on 直接返回 False）
+                if _home_check_on(name, p):
+                    try:
+                        hr = ensure_home(f, plog, tid, tail=tail)
+                        plog('%s（不会整段重启客户端）'
+                             % (hr.get('detail') or '界面检查通过'))
+                    except Exception as e:          # noqa: BLE001
+                        plog('界面检查没做成（%s），这一步自己处理界面' % e)
+                try:
+                    r = _call_skill(name, p, plog, tid)
+                    acc_res.append({'skill': name, 'ok': True,
+                                    'result': _digest(r)})
+                except Exception as e:              # noqa: BLE001
+                    plog('这一步没成功：%s: %s' % (type(e).__name__, e))
+                    acc_res.append({'skill': name, 'ok': False,
+                                    'why': '%s: %s' % (type(e).__name__, e)})
+                    # 唤醒失败 / 领奖失败不该拖垮整条链，但打关失败之后的
+                    # 领奖、搬商店往往也没意义——继续跑，结果里如实标红
+            with lock:
+                results[f] = {'ok': all(x['ok'] for x in acc_res),
+                              'name': nm, 'steps': acc_res}
+            bad = [x for x in acc_res if not x['ok']]
+            tasks.step(tid, 'acct', None, 'ok' if not bad else 'fail',
+                       ('跑了 %d 步' % len(acc_res)) if not bad
+                       else '有 %d 步没成功' % len(bad))
 
 
 def _run_group_proc(tid, idx, g, step_list, names, results, lock, log):
@@ -3181,6 +3202,8 @@ def run_batch(accounts_list, steps, names=None, emulators=None, switch=None):
     def job():
         tid2 = threading.current_thread().name.replace('task-', '', 1)
         log = tasks.log_factory(tid2)
+        tasks.step(tid2, 'batch', '批量任务', 'run',
+                   '%d 个号 / %d 组' % (len(files), len(groups)))
         log('步骤：' + ' → '.join(SKILLS[n][0].split('：')[0] for n, _ in step_list))
         log('模拟器分组：' + plan)
         if auto_wake:
@@ -3243,6 +3266,9 @@ def run_batch(accounts_list, steps, names=None, emulators=None, switch=None):
         bad = [v for v in results.values() if not v.get('ok')]
         log('全部结束：%d 个账号，%d 个有步骤没成功'
             % (len(results), len(bad)))
+        tasks.step(tid2, 'batch', None, 'ok' if not bad else 'fail',
+                   '正常结束 %d/%d 个号' % (len(results) - len(bad),
+                                           len(results)))
         for f, v in results.items():
             if not v.get('ok'):
                 why = '、'.join('%s（%s）' % (s['skill'], (s.get('why') or '')[:40])
@@ -3328,14 +3354,29 @@ def _call_skill(name, params, log, tid=None):
         raise ValueError('没有这个 skill：%s（可选：%s）'
                          % (name, ' '.join(sorted(SKILLS))))
     fn = entry[1]
+    # 每个 skill 至少留一个节点（用户 2026-12-17：「链路显示时有时没有，
+    # 所有任务都要有进度」）。具体 skill 内部自己打的节点（plan / nav:xxx /
+    # 关卡）会排在它后面；这里只保证「这一步开始了 / 成没成」。
+    skey = 'sk:%s' % name
+    tasks.step(tid, skey, '技能 · %s' % entry[0].split('：')[0], 'run')
     try:
         import inspect
         first = next(iter(inspect.signature(fn).parameters), '')
     except Exception:
         first = ''
-    if first == 'ctx':
-        return fn(Ctx(params or {}, log, tid))
-    return fn(params or {}, log, tid=tid)
+    try:
+        if first == 'ctx':
+            out = fn(Ctx(params or {}, log, tid))
+        else:
+            out = fn(params or {}, log, tid=tid)
+    except Exception as e:
+        tasks.step(tid, skey, None, 'fail', str(e).split('\n')[0][:80])
+        raise
+    if isinstance(out, dict) and out.get('ok') is False and not out.get('stopped'):
+        tasks.step(tid, skey, None, 'fail', str(out.get('why') or '失败')[:80])
+    else:
+        tasks.step(tid, skey, None, 'ok')
+    return out
 
 
 def _skill_body(name, params, log, tid):
@@ -3495,6 +3536,7 @@ def run_skill(name, params=None):
         # 让 run_core 的 MAA 事件日志（排队/逃跑/失败）写进同一条任务日志
         tid = threading.current_thread().name.replace('task-', '', 1)
         log = tasks.log_factory(tid)
+        tasks.step(tid, 'skill', '技能任务 · %s' % desc.split('：')[0], 'run')
         # 这一路重新开工：清掉上一次「用户叫停」的标记，否则一开跑就被
         # 段循环判成「已停止」，什么都不做（2026-11-24）
         if owner:
@@ -3505,6 +3547,7 @@ def run_skill(name, params=None):
         # 同一个号已经有任务在跑：排队等它。两路一起点同一台模拟器只会把
         # 界面点乱（唤醒还在登录时另一路就去点关卡列表），见 _wait_idle。
         if not _wait_idle(tid, [owner], log):
+            tasks.step(tid, 'skill', None, 'skip', '你手动停止了这一路')
             return {'ok': False, 'stopped': True, 'why': '你手动停止了这一路'}
         # 要开游戏就得占「本进程跑机名额」。抢不到说明**另一路已经在跑
         # MaaCore**：再在这个进程里开一个实例，会把正在跑的那一路无声打断

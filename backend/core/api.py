@@ -950,6 +950,8 @@ def api_multi_apply(_q, body):
         ['startup', 'copilot', 'mall', 'award'] if start else ['startup'])
 
     def go():
+        tasks.step(tid, 'multi', '多账号挂机', 'run',
+                   '%d 个账号%s' % (len(rows), '' if start else '（只写配置）'))
         try:
             if not start:
                 # 只把档案配好、作业落盘，不开跑
@@ -967,6 +969,7 @@ def api_multi_apply(_q, body):
             tasks.finish(tid, result=res)
         except Exception as e:
             import traceback as _tb
+            tasks.step(tid, 'multi', None, 'fail', str(e)[:60])
             tasks.finish(tid, error='%s: %s' % (type(e).__name__, e),
                          result={'traceback': _tb.format_exc()})
     import threading as _th

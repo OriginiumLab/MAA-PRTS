@@ -397,10 +397,13 @@ def apply(spec, tid=None, start=True):
     log = tasks.log_factory(tid) if tid else (lambda *_: None)
     d = spec.get('maaDir') or settings.load().get('maaDir') or ''
 
+    tasks.step(tid, 'apply', '建档案并启动', 'run', spec.get('profile') or '')
     ops = spec.get('ops') or []
     log('准备档案：%s' % (spec.get('profile') or '（自动命名）'))
+    tasks.step(tid, 'apply:profile', '建档案', 'run', spec.get('profile') or '')
     info = ensure_profile(spec, d)
     name = info['profile']
+    tasks.step(tid, 'apply:profile', None, 'ok', name)
     log('模板档案「%s」→ 新档案「%s」' % (info['base'], name))
     log('任务队列：%s' % ' → '.join(
         TASK_MAP[k]['label'] for k in (spec.get('tasks') or []) if k in TASK_MAP))
@@ -416,21 +419,32 @@ def apply(spec, tid=None, start=True):
                   'name': o.get('name') or o.get('stageCode')}
                  for o in ops]
         log('写作业列表：%d 份' % len(items))
+        tasks.step(tid, 'apply:ops', '写作业列表', 'run', '%d 份' % len(items))
         # auto_start=False：先把档案写完整，最后统一启动一次
         res = maa.apply_plan(items, profile=name, mode='replace',
                              auto_start=False, tid=tid, maa_dir=d)
         added = res.get('added') or 0
+        tasks.step(tid, 'apply:ops', None, 'ok', '写入 %d 条' % added)
         log('作业已写入 %d 条' % added)
 
     started = False
     if start:
         log('启动 MAA（启动后会自动点开始）…')
+        tasks.step(tid, 'apply:start', '启动 MAA', 'run')
         try:
             started = maa.launch(d)
             log('MAA 已启动' if started else 'MAA 启动后没检测到进程，请手动打开')
+            tasks.step(tid, 'apply:start', None,
+                       'ok' if started else 'fail',
+                       '已启动' if started else '启动后没检测到进程')
         except Exception as e:
             log('启动失败：%s' % e)
+            tasks.step(tid, 'apply:start', None, 'fail', str(e)[:60])
             raise
+    else:
+        tasks.step(tid, 'apply:start', '启动 MAA', 'skip', '只写配置不启动')
+    tasks.step(tid, 'apply', None, 'ok' if (added or start or info) else 'skip',
+               '档案 %s' % name)
     return {'profile': name, 'tasks': info['tasks'], 'base': info['base'],
             'ops': added, 'started': started,
             'runDirectly': bool(spec.get('runDirectly', True))}
@@ -1730,6 +1744,7 @@ def run_custom(spec, tid=None, timeout=None):
     th = threading.Thread(target=pump, daemon=True, name='maa-tool-tap')
     total = timeout or 1800
     try:
+        tasks.step(tid, 'tool:connect', '连接模拟器', 'run', conn['address'])
         eng.open()
         log('MaaCore %s 已加载' % eng.version())
         if not eng.connect(adb_path=conn['adb_path'], address=conn['address'],
@@ -1737,7 +1752,9 @@ def run_custom(spec, tid=None, timeout=None):
             raise RuntimeError('连不上模拟器：%s（检查 MAA 设置里的 ADB 路径和地址）'
                                % conn['address'])
         log('模拟器已连接')
+        tasks.step(tid, 'tool:connect', None, 'ok', conn['address'])
         th.start()
+        tasks.step(tid, 'tool:run', '交给 MAA：%s' % title, 'run', title)
         eng.append('Custom', task)
         log('交给 MAA：%s' % title)
         if not eng.start():
@@ -1765,6 +1782,12 @@ def run_custom(spec, tid=None, timeout=None):
             log('[失败] %s %s' % (c['chain'], c.get('why') or ''))
         if finished and not bad:
             log('「%s」跑完了' % title)
+            tasks.step(tid, 'tool:run', None, 'ok', '「%s」跑完了' % title)
+        else:
+            tasks.step(tid, 'tool:run', None, 'fail',
+                       ('[失败] %s %s' % (bad[0].get('chain'),
+                                          bad[0].get('why') or '')).strip()[:60]
+                       if bad else '跑满 %d 分钟还没结束' % (total // 60))
         return {'ok': bool(finished and not bad),
                 'title': title,
                 'chains': eng.chains,
@@ -2540,6 +2563,7 @@ def _run_tail(eng, tail, spec, state, log, conn, d, deadline, can_reuse_nav=Fals
             log('导航%s：%s' % ('完成' if nav_ok else '失败', nav_why))
 
         log('第 %d/%d 段：%s' % (i + 1, len(segs), _seg_label(seg)))
+        seg_mark = len(eng.chains)
         try:
             eng.append('Copilot', _copilot_params(seg['rows'], spec))
         except Exception:                   # noqa: BLE001 先看是不是资源过期
@@ -2560,8 +2584,19 @@ def _run_tail(eng, tail, spec, state, log, conn, d, deadline, can_reuse_nav=Fals
             log('第 %d 段没跑完就停了，后面的段不跑了' % (i + 1))
             finished = False
             break
+        # 这一段里只要有任务链报错（例如普通段 UR-7 翻车被 MaaCore 中止），
+        # **立刻停手交给换作业重挂**，绝不能接着导航去下一个分区（EX）挂
+        # 后面的关：用户 2026-12-17 报「UR-7 失败后没换作业重挂 UR-7，反而
+        # 重新导航 EX 挂 EX 去了」，根因就是这里不看链结果硬往下走。
+        seg_bad = [c for c in eng.chains[seg_mark:] if not c.get('ok')]
+        if seg_bad:
+            log('第 %d 段有任务链报错（%s），后面的段先不跑，交给换作业重挂'
+                % (i + 1, seg_bad[-1].get('why') or seg_bad[-1].get('chain') or '失败'))
+            state['seg_aborted'] = True
+            break
 
-    if after and finished and not state.get('pause'):
+    if after and finished and not state.get('pause') \
+            and not state.get('seg_aborted'):
         for typ, params in after:
             eng.append(typ, params)
             log('排队：%s %s' % (_label_of(typ), _brief(typ, params)))
@@ -2916,6 +2951,25 @@ def _retry_failed(eng, spec, state, log, d, deadline, conn=None):
                 if state.get('pause'):
                     log('已暂停（%s），后面的段不跑了' % state['pause'])
                     break
+            elif conn:
+                # 第一段：_leave_result 只负责点掉结算页回到活动关卡地图，
+                # 回去的是**上一轮翻车时所在的分区**。上一轮如果已经跑到别的
+                # 分区（或界面落到主页被 _leave_result 兜底带回别处），重挂的
+                # 第一段仍要按它自己的分区导航一次——否则 UR-7 这种基础区的
+                # 关会在 EX 地图上重挂，MAA 找不到关卡，看着就像「没换作业重挂
+                # UR-7，反而又回 EX 去了」（用户 2026-12-17 反馈）。
+                nav_ok, nav_why = _nav_step(state, conn, seg['from'], log,
+                                            client=spec.get('clientType'),
+                                            mode=spec.get('storyMode'))
+                log('重挂导航到「%s」%s：%s'
+                    % (seg['from'], '完成' if nav_ok else '失败', nav_why))
+                if not nav_ok:
+                    log('警告：没导航到「%s」，重挂的作业可能找不到关卡'
+                        % seg['from'])
+                if state.get('pause'):
+                    log('已暂停（%s），后面的段不跑了' % state['pause'])
+                    break
+            seg_mark = len(eng.chains)
             eng.append('Copilot', _copilot_params(seg['rows'], spec))
             if not eng.start():
                 raise RuntimeError('重挂时 AsstStart 返回失败')
@@ -2923,6 +2977,14 @@ def _retry_failed(eng, spec, state, log, d, deadline, conn=None):
                 log('第 %d 轮第 %d 段超时，先停下' % (rnd, si + 1))
                 eng.soft_stop()
                 timed_out = True
+                break
+            seg_bad = [c for c in eng.chains[seg_mark:] if not c.get('ok')]
+            if seg_bad:
+                # 这一段又翻车了：别再往下一个分区跑（UR-7 没重挂上却跑去挂
+                # EX），留在原地由下一轮继续换作业重挂这一关。
+                log('第 %d 轮第 %d 段又报错（%s），后面的段先不跑'
+                    % (rnd, si + 1, seg_bad[-1].get('why')
+                       or seg_bad[-1].get('chain') or '失败'))
                 break
         if timed_out:
             break
@@ -3029,8 +3091,12 @@ def _ensure_env(g, r, d, log):
         return True, ''
 
 
-def _run_group(g, spec_base, tid, log):
-    """一个模拟器上的账号排队跑（组内串行）"""
+def _run_group(g, spec_base, tid, log, ns_prefix=''):
+    """一个模拟器上的账号排队跑（组内串行）
+
+    ``ns_prefix``：多账号共用同一个任务 tid 时给每号节点加的前缀（见
+    :func:`tasks.namespace`）。不给时组里超过 1 个号也会自动按 ``a1/a2`` 分。
+    """
     out = []
     d0 = g['dir'] or spec_base.get('maaDir') or ''
     # 同一个模拟器不能两个人同时戳：MAA 自己在跑就先关掉，否则两条 adb 连接
@@ -3046,72 +3112,86 @@ def _run_group(g, spec_base, tid, log):
             if maa.running_in(d):
                 log('MAA 正在运行，先关掉（否则两边抢模拟器）…')
                 maa.close(d)
-        log('=' * 20 + ' [%d/%d] %s ' % (i, len(g['rows']),
-                                         r.get('name') or '') + '=' * 20)
-        log('模拟器 %s（%s）；切号名 %s'
-            % (g['address'] or '默认', d or '默认 MAA',
-               r.get('accountName') or '无'))
-        # 开跑前先确认模拟器在不在（不在就替用户开）。同一个 (MAA 目录, 档案,
-        # 地址) 只查一次：同一台设备的第二个号没必要再问一遍 adb。
-        k_env = (d, str(r.get('profile') or ''), str(g.get('address') or ''))
-        if k_env not in env_ready:
-            env_ready[k_env] = _ensure_env(g, r, d, log)
-        ok_env, why_env = env_ready[k_env]
-        if not ok_env:
-            log('这一台没准备好：%s' % why_env)
-            out.append({'name': r.get('name') or '',
-                        'file': r.get('file') or '',
-                        'emulator': g['address'] or '',
-                        'ok': False,
-                        'error': '环境没准备好：%s' % why_env})
-            continue
-        cp = []
-        if r.get('ops'):
-            log('准备 %d 份作业…' % len(r['ops']))
-            cp = prepare_copilot(r['ops'], d, account=r.get('file'),
-                                 log=lambda m: log('  ' + m))
-        spec = dict(spec_base)
-        spec.update({
-            'maaDir': d,                    # 这个号的 MAA（run_core 按它连 adb）
-            'accountName': r.get('accountName') or '',
-            'switchAccount': True,
-            # 没拿到渠道就留空，别写死 Official —— resolve_client 会拿
-            # accountFile 回查账号的 channelName（b 服账号被按官服启动就死在这）
-            'clientType': client_type_of(r.get('channel')) if r.get('channel') else '',
-            'copilotList': cp,
-            # 重挂（_retry_failed）换作业时按同一账号练度做替换（#92）
-            'accountFile': r.get('file') or '',
-        })
-        # 一键长草（core/daily.py）：任务清单 / 关卡 / 参数都是**这个号自己档案
-        # 里的**，不能和别的号共用一个 spec。row 上有就盖掉，只影响这一个号。
-        for k_src, k_dst in (('tasks', 'tasks'), ('stages', 'stages'),
-                             ('chain', 'taskParams'), ('profile', 'profile')):
-            if r.get(k_src):
-                spec[k_dst] = r[k_src]
-        if r.get('chain'):
-            # 一键长草的语义：每个理智作战任务刷到理智不够（不是每关打一遍）
-            spec['farmToEmpty'] = True
-            # 档案里的理智作战次数（EnableTimesLimit）优先于「单关就刷到没理智」
+        pre, label_pre = '', ''
+        if ns_prefix or len(g['rows']) > 1:
+            pre = '%s:a%d' % (ns_prefix or 'g1', i)
+            label_pre = '[%s] ' % (r.get('name') or r.get('file') or ('账号%d' % i))
+        with tasks.namespace(pre, label_pre):
+            tasks.step(tid, 'acct', '开跑（%s）' % (r.get('name') or r.get('file') or '账号'),
+                       'run', '模拟器 %s' % (g['address'] or '默认'))
+            log('=' * 20 + ' [%d/%d] %s ' % (i, len(g['rows']),
+                                             r.get('name') or '') + '=' * 20)
+            log('模拟器 %s（%s）；切号名 %s'
+                % (g['address'] or '默认', d or '默认 MAA',
+                   r.get('accountName') or '无'))
+            # 开跑前先确认模拟器在不在（不在就替用户开）。同一个 (MAA 目录, 档案,
+            # 地址) 只查一次：同一台设备的第二个号没必要再问一遍 adb。
+            k_env = (d, str(r.get('profile') or ''), str(g.get('address') or ''))
+            if k_env not in env_ready:
+                env_ready[k_env] = _ensure_env(g, r, d, log)
+            ok_env, why_env = env_ready[k_env]
+            if not ok_env:
+                log('这一台没准备好：%s' % why_env)
+                tasks.step(tid, 'acct', None, 'fail', '没准备好：%s' % why_env[:50])
+                out.append({'name': r.get('name') or '',
+                            'file': r.get('file') or '',
+                            'emulator': g['address'] or '',
+                            'ok': False,
+                            'error': '环境没准备好：%s' % why_env})
+                continue
+            cp = []
+            if r.get('ops'):
+                log('准备 %d 份作业…' % len(r['ops']))
+                cp = prepare_copilot(r['ops'], d, account=r.get('file'),
+                                     log=lambda m: log('  ' + m))
+            spec = dict(spec_base)
+            spec.update({
+                'maaDir': d,                    # 这个号的 MAA（run_core 按它连 adb）
+                'accountName': r.get('accountName') or '',
+                'switchAccount': True,
+                # 没拿到渠道就留空，别写死 Official —— resolve_client 会拿
+                # accountFile 回查账号的 channelName（b 服账号被按官服启动就死在这）
+                'clientType': client_type_of(r.get('channel')) if r.get('channel') else '',
+                'copilotList': cp,
+                # 重挂（_retry_failed）换作业时按同一账号练度做替换（#92）
+                'accountFile': r.get('file') or '',
+            })
+            # 一键长草（core/daily.py）：任务清单 / 关卡 / 参数都是**这个号自己档案
+            # 里的**，不能和别的号共用一个 spec。row 上有就盖掉，只影响这一个号。
+            for k_src, k_dst in (('tasks', 'tasks'), ('stages', 'stages'),
+                                 ('chain', 'taskParams'), ('profile', 'profile')):
+                if r.get(k_src):
+                    spec[k_dst] = r[k_src]
+            if r.get('chain'):
+                # 一键长草的语义：每个理智作战任务刷到理智不够（不是每关打一遍）
+                spec['farmToEmpty'] = True
+                # 档案里的理智作战次数（EnableTimesLimit）优先于「单关就刷到没理智」
+                try:
+                    per = int((r['chain'].get('fight') or {}).get('times') or 0)
+                except (TypeError, ValueError):
+                    per = 0
+                if per > 0:
+                    spec['stagesPerRound'] = per
             try:
-                per = int((r['chain'].get('fight') or {}).get('times') or 0)
-            except (TypeError, ValueError):
-                per = 0
-            if per > 0:
-                spec['stagesPerRound'] = per
-        try:
-            res = run_core(spec, tid)
-            out.append({'name': r.get('name') or '',
-                        'file': r.get('file') or '',
-                        'emulator': g['address'] or '',
-                        'ok': bool(res.get('ok')),
-                        'tasks': res.get('tasks'),
-                        'ran': res.get('stage_trail') or [],
-                        'error': res.get('error') or ''})
-        except Exception as e:
-            log('「%s」失败：%s: %s' % (r.get('name') or '', type(e).__name__, e))
-            out.append({'name': r.get('name') or '', 'file': r.get('file') or '',
-                        'emulator': g['address'] or '',
-                        'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
+                res = run_core(spec, tid)
+                ok_run = bool(res.get('ok'))
+                tasks.step(tid, 'acct', None, 'ok' if ok_run else 'fail',
+                           ('跑了 %d 关' % len(res.get('stage_trail') or []))
+                           if ok_run else ((res.get('error') or '')[:70] or '失败'))
+                out.append({'name': r.get('name') or '',
+                            'file': r.get('file') or '',
+                            'emulator': g['address'] or '',
+                            'ok': ok_run,
+                            'tasks': res.get('tasks'),
+                            'ran': res.get('stage_trail') or [],
+                            'error': res.get('error') or ''})
+            except Exception as e:
+                log('「%s」失败：%s: %s' % (r.get('name') or '', type(e).__name__, e))
+                tasks.step(tid, 'acct', None, 'fail',
+                           '%s: %s' % (type(e).__name__, e))
+                out.append({'name': r.get('name') or '', 'file': r.get('file') or '',
+                            'emulator': g['address'] or '',
+                            'ok': False, 'error': '%s: %s' % (type(e).__name__, e)})
     return out
 
 
@@ -3127,6 +3207,8 @@ def run_plan(rows, spec_base, tid=None):
     """
     log = tasks.log_factory(tid) if tid else (lambda *_: None)
     groups = plan_groups(rows, spec_base)
+    tasks.step(tid, 'run_plan', '多账号挂机', 'run',
+               '%d 个号 / %d 台模拟器' % (len(rows), len(groups)))
     if len(groups) > 1:
         log('检测到 %d 台模拟器，多开并行：%s'
             % (len(groups), '、'.join('%s（%d 个号）'
@@ -3190,6 +3272,9 @@ def run_plan(rows, spec_base, tid=None):
     log('=' * 34)
     log('跑完：%d/%d 个账号正常结束（%d 台模拟器）'
         % (done, len(report), len(groups)))
+    tasks.step(tid, 'run_plan', None,
+               'ok' if (done and done == len(report)) else 'fail',
+               '正常结束 %d/%d 个账号' % (done, len(report)))
     return {'report': report, 'done': done, 'total': len(report),
             'groups': len(groups)}
 

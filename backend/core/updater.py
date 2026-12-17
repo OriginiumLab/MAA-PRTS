@@ -14,7 +14,7 @@ import json
 import os
 import re
 
-from . import atomicio, gacha, progress, skland
+from . import atomicio, gacha, progress, skland, tasks
 from .skland import Skland
 
 SCHEMA_VERSION = 2
@@ -488,7 +488,7 @@ def merge_preserved(snap, old):
 
 # ---------------------------------------------------------------- 主流程
 def sync_one(token, alias, accounts_dir, log, with_skins=False, cache_path=None,
-             skd_meta=None):
+             skd_meta=None, tid=None):
     """同步单个 token 绑定的所有角色，返回 {ok, fail, files}
 
     skd_meta = {alias, addedAt, data}：调用方组装好的 token 密文段，
@@ -503,6 +503,8 @@ def sync_one(token, alias, accounts_dir, log, with_skins=False, cache_path=None,
     existing = scan_accounts(accounts_dir)
 
     label = alias or mask(token)
+    skey = 'sync:%s' % (label or 'token')
+    tasks.step(tid, skey, '同步 · %s' % label, 'run')
     log('账号：%s  (%s)' % (label, mask(token)))
 
     sk = Skland(token, log=log)
@@ -521,6 +523,8 @@ def sync_one(token, alias, accounts_dir, log, with_skins=False, cache_path=None,
     ok, fail, files = 0, 0, []
     for b in bds:
         uid = str(b.get('uid'))
+        rkey = 'role:%s' % uid
+        tasks.step(tid, rkey, '角色 · %s' % uid, 'run')
         info = sk.player_info(uid)
         snap = build_snapshot(sk, b, info, tables, alias=alias or '', with_skins=with_skins)
 
@@ -563,6 +567,8 @@ def sync_one(token, alias, accounts_dir, log, with_skins=False, cache_path=None,
         log('    → %s' % os.path.basename(path))
         existing[uid] = path
         files.append({'file': os.path.basename(path), 'uid': uid, 'nickName': a['nickName']})
+        tasks.step(tid, rkey, '角色 · %s' % a['nickName'], 'ok',
+                   '%s · 干员 %d' % (a['channelName'], s['charCount']))
         ok += 1
 
     tables.save_sub_names()
@@ -572,7 +578,9 @@ def sync_one(token, alias, accounts_dir, log, with_skins=False, cache_path=None,
         except Exception as e:
             log('  ! 终末地账号写入失败（不影响明日方舟账号）：%s' % e)
             ef_files = []
+        tasks.step(tid, skey, None, 'ok', '%d 个角色' % (ok + len(ef_files)))
         return {'ok': ok, 'fail': fail, 'files': files, 'efFiles': ef_files}
+    tasks.step(tid, skey, None, 'ok' if ok else 'fail', '%d 个角色' % ok)
     return {'ok': ok, 'fail': fail, 'files': files}
 
 
@@ -689,7 +697,8 @@ def parse_tokens_file(path):
     return uniq
 
 
-def sync_many(items, accounts_dir, log, with_skins=False, cache_path=None):
+def sync_many(items, accounts_dir, log, with_skins=False, cache_path=None,
+              tid=None):
     """批量同步 token 列表 [{"alias","token","data"?}]，单个失败不影响其他
 
     条目自带的密文（data/addedAt，来自账号文件 skd 段或旧 tokens.json）
@@ -717,7 +726,7 @@ def sync_many(items, accounts_dir, log, with_skins=False, cache_path=None):
         try:
             r = sync_one(token, alias, accounts_dir, log,
                          with_skins=with_skins, cache_path=cache_path,
-                         skd_meta=skd_meta)
+                         skd_meta=skd_meta, tid=tid)
             ok += r['ok']
         except Exception as e:
             log('  ✗ 失败：%s' % e)

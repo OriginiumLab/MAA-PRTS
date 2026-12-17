@@ -9187,6 +9187,8 @@ def main():
                 lambda: check_event_ur(tmp))
         r.check('B101 复刻活动排单口径修正（打过照打普通 + EX 末关突袭 / 没打过含 TR 全套）',
                 lambda: check_event_reprint_rule(tmp))
+        r.check('B102 翻车只重挂翻车分区 + 所有任务都有进度节点',
+                lambda: check_retry_and_all_progress(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -11857,6 +11859,239 @@ def check_event_reprint_rule(tmp):
               encoding='utf-8').read()
     assert '只补 UR-EX-8 的突袭' not in js, '前端空态还写着旧口径'
     assert 'UR-TR-1' in js and 'UR-EX-8' in js, '前端空态没把两种口径写清'
+
+
+def check_retry_and_all_progress(tmp):
+    """B102 翻车只重挂翻车分区 + 所有任务都有进度节点（2026-12-17）
+
+    用户截图反馈两件事：
+      ① UR-7 翻车后脚本没换作业重挂 UR-7，反而重新导航去 EX 区挂 EX 了；
+      ② 右栏「任务进度」链路图时有时没有——他要所有任务都有进度。
+    钉住：
+      · ``_run_tail`` 第一段链报错就停，绝不接着导航去下一个分区；
+      · ``_retry_failed`` 首段也按它自己的分区导航，且这一段又报错就停，
+        不往下一个分区跑；
+      · tasks 命名空间 / step_factory / mirror 合并在多账号与多开下都生效；
+      · finish 正常收尾不留转圈的 run 节点；一个节点都没有也补一条兜底；
+      · 各任务入口（刷新练度 / 抽卡同步 / 签到 / 一键长草 / 多账号 /
+        助手建号）都有打点；前端轮询任何任务都会挂进右栏链路图。
+    """
+    _reset_config(tmp)
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import maaplan, maaplan as _mp, tasks, skills
+    import time as _t
+
+    # ---- ① 首轮分段：第一段翻车就停手，不许再去导航 EX 区 ----
+    class FlakyEng:
+        def __init__(self):
+            self.appended, self.chains = [], []
+
+        def append(self, typ, params):
+            self.appended.append((typ, params))
+            self.chains.append({'chain': typ, 'ok': False,
+                                'why': '不是三星（漏怪）'})
+
+        def start(self):
+            return True
+
+    rows = [{'stage_name': 'UR-7', 'filename': 'UR-7_1.json',
+             'is_raid': False},
+            {'stage_name': 'UR-EX-1', 'filename': 'UR-EX-1_1.json',
+             'is_raid': False}]
+    spec = {'copilotList': rows}
+    naved, left = [], []
+    old = (maaplan._navigate, maaplan._leave_result, maaplan._wait_run,
+           maaplan._copilot_params)
+    maaplan._navigate = lambda c, st, log, client=None, strict=False, **kw: (
+        naved.append(st) or (True, 'ok'))
+    maaplan._leave_result = lambda c, sp, st, log: (left.append(st) or True)
+    maaplan._wait_run = lambda eng, total, log, state: True
+    maaplan._copilot_params = lambda rs, sp: {'copilot_list': rs}
+    try:
+        eng = FlakyEng()
+        state0 = {}
+        talk = []
+        ok = maaplan._run_tail(
+            eng, [('Copilot', maaplan._copilot_params(rows, spec))],
+            spec, state0, talk.append, {'adb_path': 'x', 'address': 'y'},
+            'dir', _t.time() + 3600, can_reuse_nav=True)
+        assert ok, '段循环提前停了，返回值不该是 False'
+        assert len(eng.appended) == 1, ('UR-7 翻车后还去挂了 EX 段', eng.appended)
+        assert 'UR-EX-1' not in naved, ('不该导航去 EX 区', naved)
+        assert state0.get('seg_aborted') is True, state0
+        assert any('后面的段先不跑' in x for x in talk), talk
+
+        # ---- ② 换作业重挂：首段也导航到翻车关自己的分区，且又失败就停 ----
+        naved.clear()
+        left.clear()
+        state = {
+            'stage': 'UR-7',
+            'results': [{'stage': 'UR-7', 'ok': False, 'why': '不是三星',
+                         'at': 0, 'cid': 1}],
+            'tried': {'UR-7@normal': 1, 'UR-EX-1@normal': 2},
+            'by_file': {}, 'cid_of': {}, 'last_log': 0,
+        }
+        spec2 = {
+            'copilotList': [
+                {'filename': 'UR-7_1.json', 'stage_name': 'UR-7'},
+                {'filename': 'UR-EX-1_2.json', 'stage_name': 'UR-EX-1'}],
+            'retry': {'maxRounds': 1,
+                      'pool': {'UR-7@normal': [1, 11],
+                               'UR-EX-1@normal': [2, 22]}},
+        }
+        new_rows = [{'stage_name': 'UR-7', 'filename': 'UR-7_11.json',
+                     'is_raid': False},
+                    {'stage_name': 'UR-EX-1',
+                     'filename': 'UR-EX-1_22.json', 'is_raid': False}]
+        old_prep = maaplan.prepare_copilot
+        old_conn = maaplan._nav_step
+        nav_calls = []
+
+        def fake_nav(st, conn, stage, log, **kw):
+            nav_calls.append(stage)
+            return True, 'ok'
+
+        maaplan.prepare_copilot = lambda ops, d, **k: new_rows
+        maaplan._nav_step = fake_nav
+        try:
+            eng2 = FlakyEng()
+            logs = []
+            maaplan._retry_failed(eng2, spec2, state, logs.append, tmp,
+                                  _t.time() + 600, conn={'adb_path': 'x'})
+            # 第一段（UR-7）重挂前要导航到 UR-7 所在分区，而不是停在 EX 地图
+            assert nav_calls and nav_calls[0] == 'UR-7', \
+                ('重挂首段没导航回 UR-7 分区', nav_calls)
+            assert 'UR-EX-1' not in nav_calls, \
+                ('UR-7 又失败后还往 EX 分区跑', nav_calls)
+            assert len(eng2.appended) == 1, eng2.appended
+            assert any('后面的段先不跑' in x for x in logs), logs
+        finally:
+            maaplan.prepare_copilot = old_prep
+            maaplan._nav_step = old_conn
+    finally:
+        (maaplan._navigate, maaplan._leave_result, maaplan._wait_run,
+         maaplan._copilot_params) = old
+
+    # ---- ③ 链路节点：命名空间 / step_factory 捕获 / 镜像合并 ----
+    tid = tasks.create('进度测试')
+    try:
+        assert (tasks.get(tid) or {}).get('steps') == []
+        with tasks.namespace('acct:a.json', '[A号] '):
+            fac = tasks.step_factory(tid)
+            tasks.step(tid, 'plan', '排计划', 'run')
+            fac('st:UR-7:normal', 'UR-7', 'ok', '打完')
+            with tasks.namespace('sub', '·'):
+                tasks.step(tid, 'x', '嵌套', 'ok')
+        tasks.step(tid, 'g', '外面', 'ok')
+        by_key = {x['key']: x for x in tasks.get(tid)['steps']}
+        assert 'acct:a.json/plan' in by_key, by_key
+        assert by_key['acct:a.json/plan']['label'] == '[A号] 排计划', by_key
+        # step_factory 在创建时把命名空间记死，别的线程照样带前缀
+        assert 'acct:a.json/st:UR-7:normal' in by_key, by_key
+        assert 'acct:a.json/sub/x' in by_key, by_key
+        assert by_key['acct:a.json/sub/x']['label'].startswith('[A号] '), by_key
+        assert 'g' in by_key, by_key
+        tasks.finish(tid, result={})
+        st = {x['key']: x['status'] for x in tasks.get(tid)['steps']}
+        assert all(v != 'run' for v in st.values()), st
+    finally:
+        pass
+
+    # ---- ④ finish 收尾：正常不给转圈 / 失败染红并中断更早的 / 空任务兜底 ----
+    t2 = tasks.create('收尾测试')
+    tasks.step(t2, 'a', '第一步', 'run')
+    tasks.step(t2, 'b', '第二步', 'run')
+    tasks.finish(t2, result={'ok': True})
+    st2 = {x['key']: x['status'] for x in tasks.get(t2)['steps']}
+    assert st2 == {'a': 'ok', 'b': 'ok'}, st2
+
+    t3 = tasks.create('失败测试')
+    tasks.step(t3, 'a', '第一步', 'run')
+    tasks.step(t3, 'b', '第二步', 'run')
+    tasks.finish(t3, error='RuntimeError: 炸了')
+    by3 = {x['key']: x for x in tasks.get(t3)['steps']}
+    assert by3['b']['status'] == 'fail' and '炸了' in by3['b']['detail'], by3
+    assert by3['a']['status'] == 'skip', by3
+
+    t4 = tasks.create('空任务')
+    tasks.finish(t4, result={'ok': True})
+    assert tasks.get(t4)['steps'][0]['key'] == 'task', tasks.get(t4)['steps']
+    t5 = tasks.create('空失败任务')
+    tasks.finish(t5, error='ValueError: 没跑起来')
+    n5 = tasks.get(t5)['steps'][0]
+    assert n5['key'] == 'task' and n5['status'] == 'fail', n5
+    assert '没跑起来' in n5['detail'], n5
+
+    # ---- ⑤ 多开子进程节点镜像合并进父任务 ----
+    tp = tasks.create('父任务')
+    tc = tasks.create('子任务')
+    mp = os.path.join(tmp, 'mirror-%s.steps' % tp)
+    try:
+        tasks.set_mirror(tc, mp)
+        with tasks.namespace('acct:child.json', '[子号] '):
+            tasks.step(tc, 'acct', '开跑', 'run')
+            tasks.step(tc, 'acct', None, 'ok', '跑了 3 步')
+        n = tasks.mirror_steps(mp, tp)
+        assert n >= 1, n
+        byp = {x['key']: x for x in tasks.get(tp)['steps']}
+        assert 'acct:child.json/acct' in byp, byp
+        assert byp['acct:child.json/acct']['status'] == 'ok', byp
+        assert byp['acct:child.json/acct']['label'].startswith('[子号] '), byp
+        tasks.finish(tp, result={})
+        tasks.finish(tc, result={})
+    except Exception:
+        raise
+
+    # ---- ⑥ 每个 skill 至少一个 sk: 节点（哪怕内部没有细节点）----
+    ts = tasks.create('技能节点测试')
+    skills.SKILLS['_b102'] = ('测试技能：打个招呼',
+                              lambda p, l, tid=None: {'ok': True})
+    try:
+        r = skills._call_skill('_b102', {}, lambda *_: None, ts)
+        assert r.get('ok') is True, r
+        bys = {x['key']: x for x in tasks.get(ts)['steps']}
+        assert 'sk:_b102' in bys and bys['sk:_b102']['status'] == 'ok', bys
+    finally:
+        skills.SKILLS.pop('_b102', None)
+        tasks.finish(ts, result={})
+
+    # ---- ⑦ 各任务入口 / 多开接线都有打点（源码钉住，防以后新入口忘打）----
+    def src_of(*parts):
+        return open(os.path.join(REPO, *parts), encoding='utf-8').read()
+
+    checks = [
+        (('backend', 'core', 'skills.py'), ("skey = 'sk:%s' % name",
+                                            "tasks.step(tid2, 'batch'",
+                                            "tasks.step(tid, 'acct'",
+                                            "tasks.step(tid, 'skill'")),
+        (('backend', 'core', 'maaplan.py'), ("tasks.step(tid, 'run_plan'",
+                                             "tasks.step(tid, 'apply'",
+                                             "tasks.step(tid, 'tool:connect'",
+                                             "tasks.step(tid, 'tool:run'")),
+        (('backend', 'core', 'maa.py'), ("'maa:apply'",
+                                         "tasks.step(tid, 'maa:write'")),
+        (('backend', 'core', 'accounts.py'), ("tasks.step(tid, 'refresh'",)),
+        (('backend', 'core', 'updater.py'), ("tasks.step(tid, skey",
+                                             "tasks.step(tid, rkey")),
+        (('backend', 'core', 'gacha.py'), ("tasks.step(tid, 'gacha'",)),
+        (('backend', 'core', 'signin.py'), ("tasks.step(tid, 'signin'",)),
+        (('backend', 'core', 'daily.py'), ("tasks.step(tid, 'daily'",)),
+        (('backend', 'core', 'multiacct.py'), ("tasks.step(tid, 'mapply'",
+                                               "tasks.step(tid, 'mrun'")),
+        (('backend', 'core', 'agent.py'), ("tasks.step(tid, 'tool:apply'",
+                                          "tasks.step(tid, 'build'")),
+        (('backend', 'core', 'api.py'), ("tasks.step(tid, 'multi'",)),
+        (('backend', 'core', 'multiproc.py'), ("'mirror': stepsp",
+                                               "tasks.mirror_steps(path, tid)")),
+        (('backend', 'core', 'skillworker.py'), ("tasks.set_mirror(wtid",
+                                                 "payload.get('mirror')")),
+        (('frontend', 'app.js'), ("sideTaskWatch(tid);",
+                                  "const steps = (t) => {")),
+    ]
+    for parts, needles in checks:
+        src = src_of(*parts)
+        for nd in needles:
+            assert nd in src, (parts, nd)
 
 if __name__ == '__main__':
     sys.exit(main())
