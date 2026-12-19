@@ -30,57 +30,56 @@ html[data-theme] .modal-box {
 
 /* ------------------------------------------------------------ 白色主题 */
 html[data-theme="light"] {
-  --bg: #f2f5fa;
-  --bg-soft: #e9eef6;
+  --bg: #f6f7f8;
+  --bg-soft: #eef0f2;
   --bg-deep: #ffffff;
   --pop: #ffffff;
   --panel: rgba(255, 255, 255, 0.82);
   --panel-solid: #ffffff;
   --tint: 17, 24, 39;            /* 叠层从「加白」翻成「压暗」 */
   --panel-rgb: 255, 255, 255;
-  --shade: 239, 243, 250;        /* 搜索框 / 输入框 / 卡片内底：比面板略深的灰蓝 */
-  --panel-2: #ffffff;            /* 弹窗渐变：浅色下就是白 → 极浅灰蓝 */
-  --panel-3: #f3f6fc;
+  --shade: 240, 242, 244;
+  --panel-2: #ffffff;
+  --panel-3: #f2f4f6;
   --scrim: rgba(244, 246, 251, 0.94);
-  --line: rgba(var(--tint), 0.10);
-  --line-strong: rgba(var(--tint), 0.18);
-  --text: #182033;
-  --text-2: #55617a;
-  --text-3: #8a94a8;
-  --mint: #0e9d8c;
-  --mint-rgb: 14, 157, 140;
-  --mint-dim: rgba(14, 157, 140, 0.12);
-  /* 链路图的绿 / 红：白底上 #62bd87 太浅（对比度不够），换深一档 */
-  --ok: #2f8f5b;
-  --ok-rgb: 47, 143, 91;
-  --bad: #c8384f;
-  --bad-rgb: 200, 56, 79;
-  --indigo: #5a63d8;
-  --amber: #b9761a;
-  --rose: #d0465f;
-  --star: #c2891b;
-  --shadow: 0 18px 46px -24px rgba(24, 38, 64, 0.30);
-}
-
-/* 背景光斑：浅色下换成淡蓝紫，透明度压一半，否则整页发灰 */
-html[data-theme="light"] body::before {
-  background:
-    radial-gradient(700px 480px at 12% -8%, rgba(94, 234, 212, 0.16), transparent 62%),
-    radial-gradient(800px 520px at 88% 4%, rgba(139, 147, 255, 0.18), transparent 60%),
-    radial-gradient(900px 700px at 50% 108%, rgba(139, 147, 255, 0.10), transparent 65%);
-}
-
-/* 浅色下白字白底的地方：品牌块、悬浮按钮这类反色组件要保住对比 */
-html[data-theme="light"] .brand-mark,
-html[data-theme="light"] .hero-avatar,
-html[data-theme="light"] .avatar {
-  color: #fff;
+  --overlay: rgba(17, 24, 39, 0.42);
+  --line: rgba(var(--tint), 0.12);
+  --line-strong: rgba(var(--tint), 0.22);
+  --text: #14171c;
+  --text-2: #474e59;
+  --text-2-rgb: 71, 78, 89;
+  --text-3: #555d69;
+  --mint: #0e7490;
+  --mint-rgb: 14, 116, 144;
+  --mint-dim: rgba(14, 116, 144, 0.12);
+  --on-accent: #ffffff;
+  --ok: var(--mint);
+  --ok-rgb: 14, 116, 144;
+  --bad: #a11616;
+  --bad-rgb: 161, 22, 22;
+  --indigo: #5f6773;
+  --indigo-rgb: 95, 103, 115;
+  --star: #5f6773;
+  --star-rgb: 95, 103, 115;
+  --amber: #5f6773;
+  --amber-rgb: 95, 103, 115;
+  --rose: #a11616;
+  --rose-rgb: 161, 22, 22;
+  --r5: #6b7280;
+  --r5-rgb: 107, 114, 128;
+  --r4: var(--indigo);
+  --r4-rgb: 95, 103, 115;
+  --r3: #6b7280;
+  --r3-rgb: 107, 114, 128;
+  --r2: var(--mint);
+  --r2-rgb: 14, 116, 144;
+  --shadow: 0 1px 2px rgba(24, 38, 64, 0.08), 0 8px 24px -16px rgba(24, 38, 64, 0.20);
 }
 
 /* 深色遮罩在浅色主题里要变浅，不然弹窗像贴了块黑板 */
 html[data-theme="light"] .modal-mask,
 html[data-theme="light"] .sheet-mask {
-  background: rgba(17, 24, 39, 0.34);
+  background: var(--overlay);
 }
 
 /* 侧边抽屉的压暗也跟着变浅 */
@@ -146,10 +145,14 @@ html[data-theme="light"] .badge-on {
   #theme-pet.float { animation: none; }
 }
 
-/* 设置 → 下载源：浅色下 --mint 是亮青，选中态几乎看不出来。
-   换成深青（同样的色相，压到能跟白底拉开对比） */
+/* 浅色下侧栏分组计数的对比度补强 */
+html[data-theme="light"] .gswitch .gcount { color: var(--text-2); }
+html[data-theme="light"] .gswitch.active .gcount { color: #fff; background: rgba(0, 0, 0, 0.28); }
+html[data-theme="light"] .gswitch[data-game="endfield"].active .gcount { color: #fff; background: rgba(0, 0, 0, 0.28); }
+
+/* 设置 → 下载源：浅色下选中态用深青描边 + 浅青底 */
 html[data-theme="light"] .src-opt.on {
-  border-color: #0e9f8f;
-  background: rgba(13, 148, 136, 0.09);
-  box-shadow: 0 0 0 1px rgba(13, 148, 136, 0.25) inset;
+  border-color: var(--mint);
+  background: rgba(var(--mint-rgb), 0.09);
+  box-shadow: none;
 }

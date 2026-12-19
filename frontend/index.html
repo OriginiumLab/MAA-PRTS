@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MAA-PRTS · 作业控制台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Crect width=%2724%27 height=%2724%27 rx=%272%27 fill=%27%2322d3ee%27/%3E%3Cpath d=%27M5 8l7-4 7 4v8l-7 4-7-4z%27 fill=%27none%27 stroke=%27%2304161a%27 stroke-width=%272%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css">
 <!-- 主题层：只覆盖 :root 变量，第三方主题的 css 由 app.js 动态插到这一行后面 -->
 <link rel="stylesheet" href="/static/themes.css" id="theme-base">
@@ -21,7 +22,6 @@
       </div>
       <div class="brand-text">
         <b>MAA-PRTS</b>
-        <span>作业控制台</span>
       </div>
     </div>
 
@@ -139,7 +139,7 @@
               <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
             </svg>
             <input id="search-input" type="text" autocomplete="off" spellcheck="false"
-                   placeholder="关卡代号 TL-10 / 活动名 月行水上，也可以直接搜关键词（结城理模组）">
+                   placeholder="关卡代号或活动名，例如 TL-10、月行水上、结城理模组">
           </div>
           <select id="algo-select" title="优先作业算法：推荐作业的排序方式，保存在当前账号里">
             <option value="fewer">少人优先</option>
@@ -263,7 +263,7 @@
               <b>全局签到</b>
               <span id="sign-all-note">所有账号 · 明日方舟 + 终末地</span>
             </div>
-            <p class="sign-desc">按列表顺序给<b>全部账号</b>签到：每个号用自己存的森空岛 token，同一个 token 下的多个角色只签一次。MAA 导入的账号没有 token，会跳过。</p>
+            <p class="sign-desc">按列表顺序给<b>全部账号</b>签到。MAA 导入的账号没有 token，会跳过。</p>
             <div class="sign-actions">
               <button class="primary-btn sm" id="btn-sign-all">一键全部签到</button>
             </div>
@@ -274,7 +274,7 @@
               <b>单号签到</b>
               <span id="sign-one-name">—</span>
             </div>
-            <p class="sign-desc">只签<b>当前选中的这个账号</b>，用它自己的 token。想签另一个号，先在左侧列表点一下。</p>
+            <p class="sign-desc">只签<b>当前选中的账号</b>。要签另一个号，先在左侧点一下。</p>
             <div class="sign-actions">
               <button class="ghost-btn mint" id="btn-sign-one">签到当前账号</button>
             </div>
@@ -516,7 +516,7 @@
         <span>写完自动启动 MAA</span>
       </label>
       <button class="primary-btn" id="btn-apply" disabled>写入 MAA 并重启</button>
-      <p class="hint">拖动可调整顺序，顺序就是 MAA 里的执行顺序<br>多难度的关卡会按难度分行：突袭关分「普通 / 突袭」，10-14 章分「磨难 / 标准 / 简单」（默认看磨难），15 章起分「普通 / 险地」<br>从哪一行加的作业就只写哪一档，险地行会自动让 MAA 切到险地<br>会先关闭 MAA → 备份配置 → 写入作业 → 重新启动</p>
+      <p class="hint">拖动调整顺序，即 MAA 执行顺序；多难度关卡按难度分行写入。<br>写入前会自动关闭 MAA、备份配置并重启。</p>
     </div>
   </aside>
 
