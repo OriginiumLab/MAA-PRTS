@@ -87,6 +87,15 @@ function esc(s) {
   ));
 }
 
+/* 作业标题里常带作者塞的 emoji（💦 等），显示前去掉，免得在密集列表里突兀 */
+function escTitle(s) {
+  const clean = String(s == null ? '' : s)
+    .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return esc(clean);
+}
+
 async function api(path, body, { signal } = {}) {
   const opt = body === undefined ? {} : {
     method: 'POST',
@@ -636,8 +645,9 @@ function renderHero() {
 
   if (ef) {
     // 终末地：没有干员图鉴，只展示身份 + 抽卡概况
-    const bits = [a.channelName || '', a.serverName || '', 'Lv' + (a.level || '?'),
-                  'uid ' + (a.uid || '')];
+    const bits = [a.channelName || '', a.serverName || ''];
+    if (a.level) bits.push('Lv' + a.level);
+    if (a.uid && !/^local/i.test(String(a.uid))) bits.push('uid ' + a.uid);
     $('#hero-sub').textContent = bits.filter(Boolean).join(' · ');
     const g = (S.gacha && S.gacha.file === S.current && S.gacha.summary) || null;
     $('#hero-stats').innerHTML = `
@@ -649,9 +659,11 @@ function renderHero() {
     return;
   }
 
-  const bits = [a.channelName || '', 'Lv' + (a.level || '?'), 'uid ' + (a.uid || '')];
+  const bits = [a.channelName || ''];
+  if (a.level) bits.push('Lv' + a.level);
   const sec = (a.secretary || {}).name;
-  if (sec) bits.splice(2, 0, '看板 ' + sec);
+  if (sec) bits.push('看板 ' + sec);
+  if (a.uid && !/^local/i.test(String(a.uid))) bits.push('uid ' + a.uid);
   $('#hero-sub').textContent = bits.filter(Boolean).join(' · ');
 
   const total = st.charTotal || 440;
@@ -1074,8 +1086,8 @@ function renderQuick() {
   rest.slice(0, 12).forEach(a => { html += actChip(a, news); });
   row.innerHTML = html;
   $$('#quick-row .chip[data-q]').forEach(c => c.addEventListener('click', () => {
-    $('#search-input').value = c.dataset.q;
-    doSearch();
+    $('#search-input').value = c.dataset.label || c.dataset.q;
+    doSearch(c.dataset.q);
   }));
   const px = $('#chip-paradox');
   if (px) px.addEventListener('click', openParadox);
@@ -1087,11 +1099,11 @@ function actChip(a, news) {
   // 手补活动（包里还没有关卡，见 resources.EXTRA_ACTS）没有关卡 id 可搜：
   // 点下去按活动中文名走作业站全文搜，比拿个「DS」去搜关卡名有用。
   const q = a.manual ? (a.name || a.id) : a.id;
-  return `<button class="chip${isNew ? ' is-new' : ''}" data-q="${esc(q)}"
+  return `<button class="chip${isNew ? ' is-new' : ''}" data-q="${esc(q)}" data-label="${esc(a.name || q)}"
     title="${esc(a.name)}${a.prefix ? ' · ' + esc(a.prefix) : ''}${a.count ? '（' + a.count + ' 关）' : ''}">
     <span class="chip-name">${esc(a.name || a.id)}</span>
     ${a.prefix ? `<em class="chip-code">${esc(a.prefix)}</em>` : ''}
-    ${a.reprint ? '<i class="chip-rerun" title="复刻活动：去年打过的话，今年突袭没有首通奖励"><b>复</b><b>刻</b></i>' : ''}
+    ${a.reprint ? '<i class="chip-rerun" title="复刻活动：去年打过的话，今年突袭没有首通奖励">复刻</i>' : ''}
     ${isNew ? '<i class="chip-new">NEW</i>' : ''}
   </button>`;
 }
@@ -1362,8 +1374,8 @@ function setNextBtn(next) {
   }
 }
 
-async function doSearch() {
-  const q = $('#search-input').value.trim();
+async function doSearch(overrideQ) {
+  const q = (typeof overrideQ === 'string' ? overrideQ : $('#search-input').value).trim();
   if (!q) { toast('先输入关卡或活动', 'warn'); return; }
   if (!S.current) { toast('先选一个账号', 'warn'); openAddAccount(); return; }
   const key = S.current + '|' + q;
@@ -1505,7 +1517,7 @@ function opCard(op, opts = {}) {
         <span class="op-id">#${op.id}</span>
         <span class="op-up" title="作者：${esc(op.uploader || '佚名')}">@${esc(op.uploader || '佚名')}</span>
       </div>
-      <div class="op-title" title="${esc(op.title)}">${esc(op.title)}</div>
+      <div class="op-title" title="${escTitle(op.title)}">${escTitle(op.title)}</div>
       <div class="badges">
         <span class="badge ${mode}">${MODE_CN[mode]}</span>
         ${difficultyTag(op, op.stageCode)}
@@ -1643,15 +1655,17 @@ function renderResult(d) {
           <div class="stage-code">${esc(st.code)}<small class="sc-sub">${esc(st.name || '')}${variant}</small></div>
           <div class="stage-mid">
             <div class="stage-best-line">
-              <div class="stage-best">${b ? esc(b.title) : '（暂无可用作业）'}</div>
-              ${b ? `<div class="best-meta"><b>@${esc(b.uploader || '佚名')}</b>${briefOf(b) ? ' · ' + esc(briefOf(b)) : ''}</div>` : ''}
+              <div class="stage-best">${b ? escTitle(b.title) : '（暂无可用作业）'}</div>
+              ${b ? `<div class="best-meta"><b>@${escTitle(b.uploader || '佚名')}</b>${briefOf(b) ? ' · ' + escTitle(briefOf(b)) : ''}</div>` : ''}
             </div>
             <div class="stage-sub">
-              ${b ? `<span class="stars">${stars(b.rating)}</span><span>${b.total} 人</span><span>浏览 ${fmtViews(b.views) || 0}</span>` : ''}
-              <span>共 ${s.total} 份</span>
-              ${s.counts.ready ? `<span style="color:var(--mint)">可抄 ${s.counts.ready}</span>` : ''}
-              ${s.counts.borrow ? `<span style="color:var(--indigo)">借人 ${s.counts.borrow}</span>` : ''}
-              ${s.counts.train ? `<span style="color:var(--amber)">需练度 ${s.counts.train}</span>` : ''}
+              ${b ? `<span class="sec"><span class="stars">${stars(b.rating)}</span> · ${b.total} 人 · 浏览 ${fmtViews(b.views) || 0}</span>` : ''}
+              <span class="sec">共 ${s.total} 份</span>
+              <span class="cnts">
+                ${s.counts.ready ? `<span class="cnt cnt-ok">可抄 ${s.counts.ready}</span>` : ''}
+                ${s.counts.borrow ? `<span class="cnt cnt-borrow">借人 ${s.counts.borrow}</span>` : ''}
+                ${s.counts.train ? `<span class="cnt cnt-train">需练度 ${s.counts.train}</span>` : ''}
+              </span>
             </div>
           </div>
           <div class="stage-right">
@@ -1665,7 +1679,7 @@ function renderResult(d) {
               <span class="stars" style="width:112px">${stars(op.rating)}</span>
               <span class="badge ${op.mode}">${MODE_CN[op.mode]}</span>
               ${difficultyTag(op, st.code)}
-              <span class="t" title="${esc(op.title)}">${esc(op.title)}</span>
+              <span class="t" title="${escTitle(op.title)}">${escTitle(op.title)}</span>
               <span class="up" title="作者：${esc(op.uploader || '佚名')}">@${esc(op.uploader || '佚名')}</span>
               <span class="vw">浏览 ${fmtViews(op.views) || 0}</span>
               <span style="font-size:11px;color:var(--text-3)">${op.total} 人</span>
@@ -1825,7 +1839,7 @@ async function showOpDetail(op, variant) {
   const opBanned = opBL.includes(op.maaCode);
   const banned = op.uploaderId && (S.settings.authorBlacklist || []).some(a => String(a.id) === op.uploaderId);
   const m = modal(`
-    <h3>${esc(op.title)}</h3>
+    <h3>${escTitle(op.title)}</h3>
     <div class="sub">作业 #${op.id} · ${esc(op.stageCode || '')} ${esc(op.stageName || '')} · ${esc(op.difficultyText || '普通')} · ${op.total} 人 · 评分 ${op.rating}</div>
     <div style="display:flex;gap:8px;margin-bottom:14px">
       <button class="btn-plain" id="copy-code">复制 ${esc(op.maaCode)}</button>
@@ -8440,8 +8454,8 @@ async function refreshRunStrip() {
     }
     const level = ex.level || 'ok';
     box.className = 'run-strip ' + level;
-    let html = esc(ex.text || d.state);
-    if (d.resumeCount) html += ' · 已自动恢复 ' + d.resumeCount + ' 次';
+    let html = ex.text ? esc(ex.text) : '';
+    if (d.resumeCount) html += (html ? ' · ' : '') + '已自动恢复 ' + d.resumeCount + ' 次';
     if (ex.hint && level !== 'ok') html += '<span class="rs-hint">' + esc(ex.hint) + '</span>';
     box.innerHTML = html;
   } catch (e) {
