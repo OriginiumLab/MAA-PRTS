@@ -1,0 +1,48 @@
+{
+  "generatedAt": "2026-12-24T09:34:22Z",
+  "packs": {
+    "arknights": {
+      "counts": {
+        "activities": 332,
+        "chars": 473,
+        "equips": 932,
+        "skills": 1919,
+        "stages": 3699,
+        "subProfessions": 73,
+        "zones": 505
+      },
+      "file": "arknights.json",
+      "fingerprint": "85cc2a22",
+      "sha256": "a34078d5aa7006ed271578c29dcfaa692fb8c7857170d52f241e2bb0299ed7d7",
+      "size": 632875,
+      "urls": [
+        "https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/arknights.json?v=85cc2a22",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/arknights.json?v=85cc2a22",
+        "https://cdn.jsdelivr.net/gh/OriginiumLab/MAA-PRTS@pack-data/resources/arknights.json?v=85cc2a22"
+      ],
+      "version": "2026.12.23"
+    },
+    "paradox": {
+      "counts": {
+        "count": 316
+      },
+      "file": "paradox.json",
+      "fingerprint": "aabace29",
+      "sha256": "491ce0712129daadf8680304e903e0ffe30f7fc252bad96fe099abfbf4c1548c",
+      "size": 37035,
+      "urls": [
+        "https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/paradox.json?v=aabace29",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/OriginiumLab/MAA-PRTS/pack-data/resources/paradox.json?v=aabace29",
+        "https://cdn.jsdelivr.net/gh/OriginiumLab/MAA-PRTS@pack-data/resources/paradox.json?v=aabace29"
+      ],
+      "version": "26-12-23-16-37-55-81331393"
+    }
+  },
+  "schema": 1,
+  "source": {
+    "commit": "4f6cbc2d9138b0df09dd9dfef8fb7b6389074069",
+    "commitTime": "2026-12-24T09:34:22Z",
+    "gameVersion": "26-12-23-16-37-55-81331393",
+    "repo": "yuanyan3060/ArknightsGameResource"
+  }
+}
