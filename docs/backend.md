@@ -3274,3 +3274,25 @@ CDK 的存法和内置助手的 `agent.key` 完全一致：`vault.protect()` →
   路径写进 payload，`skillworker.main` 对子任务 `tasks.set_mirror(wtid, ...)`，
   `tasks._step` / `finish` 原子写快照；父进程在 tail 循环里
   `tasks.mirror_steps(stepsp, tid)` 并进自己的 `steps`。
+
+### 干员黑名单按作业过滤（2026-12-24）
+
+群友反馈：把「煌」加入干员黑名单后搜 14-2，单煌的 v1 老作业 `maa://36651`
+仍出现在结果里；点进详情「干员与要求」却显示「无干员信息」，复制进 MAA 才发现
+是单煌作业。**根因不是 v1 作业解析失败**：v1 的 `opers` 仍是
+`[{name, skill, skill_usage}]`（只是没有 `requirements`），`detail_opers` 会
+正常给出干员并按星级补默认练度（`implied=True`）；问题是干员黑名单以前只在
+前端显示层用 `visOpers` 藏掉干员名，后端 `copilot._unban` 只滤作者 / 作业
+黑名单，没滤依赖被屏蔽干员的作业——于是卡片剩下一个空阵容、详情什么都不显示。
+
+修复（`copilot.py`）：
+
+- `_char_ban_map()` 读 `charBlacklist`：`{归一化名字: set(技能号)}`，skills 为空 =
+  整个干员，只勾技能号 = 只屏蔽要求该技能的作业。
+- `_op_char_banned()` / `_content_char_banned()`：顶层 `opers` 每个都必选，任一
+  命中即判这份作业被屏蔽；`groups` 是「满足任一即可」，只有整组全被屏蔽
+  （一个能用的都没有）才屏蔽。没写 `skill` 按 1 技能算，与前端
+  `operHidden`（`Number(o.skill) || 1`）一致。
+- `_unban()` 在出口加上这层过滤——缓存里存全量，黑名单增删立即生效；普通搜索
+  `fetch_ops` 与关键词兜底 `keyword_search` 都走 `_unban`，口径一致。
+- `detail_opers` 不改：v1 作业仍能正常展示干员与默认练度。

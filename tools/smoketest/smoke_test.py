@@ -9189,6 +9189,8 @@ def main():
                 lambda: check_event_reprint_rule(tmp))
         r.check('B102 翻车只重挂翻车分区 + 所有任务都有进度节点',
                 lambda: check_retry_and_all_progress(tmp))
+        r.check('B103 干员黑名单过滤作业（单煌 v1 作业不再出现 / 详情提示已隐藏）',
+                lambda: check_char_blacklist_filter(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -12092,6 +12094,91 @@ def check_retry_and_all_progress(tmp):
         src = src_of(*parts)
         for nd in needles:
             assert nd in src, (parts, nd)
+
+
+def check_char_blacklist_filter(tmp):
+    """B103 干员黑名单真正过滤作业（2026-12-24）
+
+    群友反馈：把煌加进干员黑名单后搜 14-2，单煌的 v1 老作业 maa://36651
+    还在结果里；点进详情因为黑名单把煌那行隐藏掉，显示成「无干员信息」。
+    根因不是 v1 解析失败（opers 仍是 [{name, skill}]，detail_opers 能正常
+    给出默认练度），而是干员黑名单只在显示层藏名字、后端 _unban 没滤作业。
+    钉住：
+      · 整名拉黑：要求该干员的作业从 fetch_ops / _unban 出口消失（含 v1
+        无 requirements 的单煌作业），但 groups「任一即可」还有别人时保留；
+      · 只拉黑某技能：只滤要求该技能号的作业，没写技能按 1 技能算；
+      · detail_opers 对 v1 作业仍能给出干员 + implied 默认练度（不是解析坏了）；
+      · 前端：黑名单关闭时重搜；详情全被隐藏时给「已在黑名单中隐藏」，不再说无干员信息。
+    """
+    from core import copilot, settings
+    _reset_config(tmp)
+
+    v1 = {
+        'minimum_required': 'v4.0.0',
+        'stage_name': 'tough_14-01',
+        'actions': [{'type': 'Deploy', 'name': '煌', 'location': [9, 5],
+                     'direction': 'Up'}],
+        'doc': {'title': '第十四章 慈悲灯塔 - 14-2（磨难） - 作战对策会议'},
+        'groups': [],
+        'opers': [{'name': '煌', 'skill': 2, 'skill_usage': 0}],
+    }
+    ops = copilot.detail_opers(v1)
+    assert len(ops) == 1 and ops[0]['name'] == '煌', ops
+    assert ops[0]['req'].get('implied') is True, ops[0]['req']
+
+    fake = [
+        {'meta': {'id': 36651, 'uploader_id': '7661'}, 'content': v1},
+        {'meta': {'id': 1, 'uploader_id': '1'}, 'content': {
+            'stage_name': 'tough_14-01', 'groups': [],
+            'opers': [{'name': '银灰', 'skill': 3}]}},
+        {'meta': {'id': 2, 'uploader_id': '2'}, 'content': {
+            'stage_name': 'tough_14-01', 'groups': [],
+            'opers': [{'name': '煌', 'skill': 1}, {'name': '银灰', 'skill': 3}]}},
+        {'meta': {'id': 3, 'uploader_id': '3'}, 'content': {
+            'stage_name': 'tough_14-01', 'groups': [
+                {'name': '二选一', 'opers': [{'name': '煌', 'skill': 2},
+                                             {'name': '史尔特尔', 'skill': 3}]}],
+            'opers': []}},
+        {'meta': {'id': 4, 'uploader_id': '4'}, 'content': {
+            'stage_name': 'tough_14-01', 'groups': [
+                {'name': '单煌组', 'opers': [{'name': '煌', 'skill': 2}]}],
+            'opers': []}},
+    ]
+    orig = copilot._fetch_ops_raw
+    copilot._fetch_ops_raw = lambda stage, pages=2, min_rating=0, force=False: list(fake)
+    try:
+        stage = {'stageId': 'tough_14-01', 'code': '14-2'}
+        ids = lambda: [i['meta']['id'] for i in copilot.fetch_ops(stage)]
+        assert ids() == [36651, 1, 2, 3, 4], ids()
+
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': []}]})
+        assert ids() == [1, 3], ids()          # 单煌/含煌/全煌组都滤掉
+
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': [1]}]})
+        assert ids() == [36651, 1, 3, 4], ids()  # 只滤要求一技能的
+
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': [2]}]})
+        assert ids() == [1, 2, 3], ids()        # 36651 要求 2 技能被滤
+
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': [1, 2]}]})
+        assert ids() == [1, 3], ids()
+
+        # 没写技能号按 1 技能算（与前端 operHidden 一致）
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': [1]}]})
+        z = {'meta': {'id': 9, 'uploader_id': '9'},
+             'content': {'stage_name': 's', 'opers': [{'name': '煌'}]}}
+        assert copilot._unban([z]) == [], '没写 skill 应按 1 技能命中'
+    finally:
+        copilot._fetch_ops_raw = orig
+        settings.save({'charBlacklist': []})
+
+    js = open(os.path.join(REPO, 'frontend', 'app.js'), encoding='utf-8').read()
+    assert '需要该干员的作业不再出现在搜索结果里' in js
+    assert '干员信息已在黑名单中隐藏' in js
+    assert "if (dirty && S.result && $('#search-input').value.trim()) doSearch();" in js
+    py = open(os.path.join(REPO, 'backend', 'core', 'copilot.py'),
+              encoding='utf-8').read()
+    assert '_content_char_banned' in py
 
 if __name__ == '__main__':
     sys.exit(main())

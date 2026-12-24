@@ -1267,3 +1267,16 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
 - `skills._call_skill` 自动打 `sk:<name>` 节点；各入口（accounts/updater/gacha/
   signin/daily/multiacct/agent/api/maa/maaplan/multiproc/skillworker）源码钉住
   有打点；`app.js` 的 `pollTask` 自动 `sideTaskWatch(tid)` 挂进右栏链路图。
+
+### B103 干员黑名单过滤作业（2026-12-24）
+
+群友反馈：拉黑「煌」后搜 14-2，单煌 v1 老作业 `maa://36651` 还在结果里，
+详情显示「无干员信息」，复制进 MAA 发现是单煌。根因是黑名单只在显示层隐藏
+干员名、后端 `_unban` 没滤作业（v1 的 opers 仍可正常解析并补默认练度）。
+
+- `copilot.detail_opers` 对 v1 内容仍返回 `name=煌` 且 `req.implied=True`；
+- `fetch_ops`（mock `_fetch_ops_raw`）：整名拉黑 → 单煌 / 煌+银灰 / 单煌组全部滤掉，
+  含煌+史尔特尔的二选一组保留；只拉黑 1 技能 → 只滤要求 1 技能的；只拉黑 2 技能
+  → 36651（煌 2 技能）滤掉，煌 1 技能保留；没写 skill 按 1 技能算；
+- 前端源码钉住：新弹窗文案、关闭重搜、详情隐藏提示「干员信息已在黑名单中隐藏」；
+  `copilot._content_char_banned` 存在。

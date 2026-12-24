@@ -52,11 +52,11 @@ function gameOf(a) {
 }
 
 /* ------------------------------------------------------ 黑名单（干员 / 作者 / 作业）
-   干员黑名单是纯显示层过滤：比对结论（可直接抄 / 差一人 / 需练度）不变，
-   只是屏蔽的干员 / 技能不再出现在搜索卡片与作业详情里。
-   条目 {name, skills}：skills 空 = 整个干员；勾了技能 = 只隐藏带对应技能
-   的要求（作业 chips、详情行有技能号，按它对位）。「缺 X / 练度不足 X」
-   徽标只跟干员走（缺人是缺这个人，与技能无关），只有整个干员被屏蔽才隐藏。
+   干员黑名单：需要被屏蔽干员（整名或指定技能）的作业，后端 _unban 直接不再返回，
+   避免「拉黑了煌，单煌作业还挂着却因为名字被隐藏显示成空卡片」；这里保留显示层
+   过滤只是为了兜底（旧结果缓存 / 作业集里之前加入的作业）。
+   条目 {name, skills}：skills 空 = 整个干员；勾了技能 = 只屏蔽要求该技能号的作业
+   （没写技能号按 1 技能算）。「缺 X / 练度不足 X」徽标与干员徽章同口径隐藏。
    作者 / 作业黑名单都在后端过滤（fetch_ops 出口按 uploader_id / maa://id 滤），
    软件级、不跟账号走，这里不参与。作业黑名单条目直接存 MAA 代码（maa://12345）。 */
 const charBL = () => {
@@ -1875,7 +1875,9 @@ async function showOpDetail(op, variant) {
       const opUrl = '/api/op?id=' + op.id + (S.current ? '&file=' + encodeURIComponent(S.current) : '');
       api(opUrl).then(d => {
         const body = d.content || {};
-        const shown = visOpers(d.opers);
+        const allOpers = d.opers || [];
+        const shown = visOpers(allOpers);
+        const hiddenN = allOpers.length - shown.length;
         /* 作业简介：doc.details 是作者手写的自由文本，常有群号、推广链接。
            不筛行（怕误删关键说明），超过 7 行折叠，点「展开全文」看全。
            折叠判定必须等布局落地——弹窗刚插入时 clientHeight 还是 0 */
@@ -1940,9 +1942,14 @@ async function showOpDetail(op, variant) {
           (lackTrain.length ? `<div class="op-flag train">练度不够：<b>${esc(lackTrain.join('、'))}</b>（按这份作业的要求差了一档，补练度或者换一份）</div>` : '') +
           (lackOwn.length ? `<div class="op-flag train">还缺 <b>${esc(lackOwn.join('、'))}</b>（助战位只够补一个，这份作业现在打不了）</div>` : '');
         const skillless = shown.some(o => o.skillKnown === false);
+        const emptyOps = allOpers.length && hiddenN
+          ? `<div style="color:var(--text-3)">干员信息已在黑名单中隐藏（${hiddenN} 名）</div>`
+          : '<div style="color:var(--text-3)">无干员信息</div>';
+        const hiddenHint = (rows && hiddenN)
+          ? `<div class="onb-hint" style="margin-top:8px">另有 ${hiddenN} 名干员在黑名单中已隐藏</div>`
+          : '';
         $('#op-detail-body', el).innerHTML =
-          flags +
-          (rows || '<div style="color:var(--text-3)">无干员信息</div>') +
+          flags + (rows || emptyOps) + hiddenHint +
           (skillless
             ? '<div class="onb-hint bad" style="margin-top:10px">! 该账号用 MAA 干员识别建号，没有技能 / 专精 / 模组数据：判定只比精英化与等级，技能模组按已拥有处理，实际打之前请在 MAA 里确认。</div>'
             : '') +
@@ -4920,8 +4927,8 @@ function openAgentSettings(onSaved) {
    新增走搜索下拉：干员支持拼音首字母（lyyh→凛御银灰，/api/chars/suggest），
    从候选选中后按星级给技能勾选（6星三个 / 4·5星两个 / 3星一个 / 1·2星无），
    不勾=整个干员；作者输名字反查（/api/author/suggest），输纯数字直接当 id。
-   增删改即时保存；干员黑名单变了立即回刷当前搜索结果（纯显示过滤），
-   作者黑名单变了在关闭时重搜一次（过滤在后端）。 */
+   增删改即时保存；干员 / 作者黑名单都在后端过滤（干员按作业条目的
+   opers/groups 判断是否依赖被屏蔽干员），关闭时若改过就重搜当前结果。 */
 function openBlacklist(kind, onDone) {
   const isChar = kind === 'char';
   const key = isChar ? 'charBlacklist' : 'authorBlacklist';
@@ -4954,7 +4961,7 @@ function openBlacklist(kind, onDone) {
   modal(`
     <h3>${isChar ? '干员黑名单' : '作者黑名单'}</h3>
     <div class="sub">${isChar
-      ? '加入后，搜索结果与作业详情里不再显示（比对结论不变）；勾了技能就只屏蔽对应技能的要求，不勾 = 整个干员。'
+      ? '加入后，需要该干员的作业不再出现在搜索结果里；勾了技能就只屏蔽要求该技能的作业，不勾 = 整个干员。'
       : '按作业站作者屏蔽：该作者的作业不再出现在搜索结果里。'}</div>
     <div class="bl-add-wrap">
       <div class="path-row" style="margin-bottom:12px">
@@ -4973,7 +4980,11 @@ function openBlacklist(kind, onDone) {
     <div class="bl-list" id="bl-list"></div>
     <div class="modal-foot"><button class="btn-plain" id="bl-close">关闭</button></div>
   `, {
-    onClose: onDone,
+    onClose: () => {
+      if (onDone) onDone();
+      // 干员 / 作者黑名单都在后端过滤：改过就重搜一次当前结果让它立即生效
+      if (dirty && S.result && $('#search-input').value.trim()) doSearch();
+    },
     onMount(el, close) {
       const render = () => {
         const list = items();
@@ -5218,8 +5229,6 @@ function openBlacklist(kind, onDone) {
       });
       $('#bl-close', el).addEventListener('click', () => {
         close();
-        // 作者黑名单的过滤在后端：改过就重搜一次当前结果让它立即生效
-        if (!isChar && dirty && S.result && $('#search-input').value.trim()) doSearch();
       });
       render();
     }

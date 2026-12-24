@@ -517,8 +517,70 @@ def _pull(params, pages=2, limit=50):
     return out
 
 
+def _char_ban_map():
+    """干员黑名单 → {归一化干员名: set(技能号)}。
+
+    skills 为空 = 整个干员都屏蔽；只勾了技能号 = 只屏蔽要求该技能号的作业。
+    与前端 ``charBL()/operHidden`` 同一口径。
+    """
+    st = settings.load()
+    out = {}
+    for row in (st.get('charBlacklist') or []):
+        if isinstance(row, dict):
+            name = norm(row.get('name'))
+            skills = set()
+            for s in (row.get('skills') or []):
+                try:
+                    skills.add(int(s))
+                except (TypeError, ValueError):
+                    pass
+        else:
+            name, skills = norm(row), set()
+        if name:
+            out[name] = skills
+    return out
+
+
+def _op_char_banned(op, ban):
+    if not isinstance(op, dict):
+        return False
+    name = norm(op.get('name'))
+    if name not in ban:
+        return False
+    skills = ban[name]
+    if not skills:
+        return True
+    try:
+        # 与前端 operHidden 一致：没写技能号的作业条目按 1 技能算
+        skill = int(op.get('skill') or 0) or 1
+    except (TypeError, ValueError):
+        skill = 1
+    return skill in skills
+
+
+def _content_char_banned(content, ban):
+    """作业是否依赖被干员黑名单屏蔽的干员
+
+    顶层 opers 每个都必须满足：命中任一屏蔽条目就不推荐这份作业（单煌作业
+    被拉黑后仍出现在结果里、卡片却什么干员都不显示，就是没滤这一层的 bug）。
+    groups 是「满足任一即可」：只有整组都被屏蔽（一个能用的都没有）才滤。
+    """
+    if not ban or not isinstance(content, dict):
+        return False
+    opers = [o for o in (content.get('opers') or []) if isinstance(o, dict)]
+    if any(_op_char_banned(o, ban) for o in opers):
+        return True
+    for g in (content.get('groups') or []):
+        if not isinstance(g, dict):
+            continue
+        members = [o for o in (g.get('opers') or []) if isinstance(o, dict)]
+        if members and all(_op_char_banned(o, ban) for o in members):
+            return True
+    return False
+
+
 def _unban(items):
-    """滤掉作者 / 作业黑名单（设置里拉黑的人和作业）
+    """滤掉作者 / 作业 / 干员黑名单（设置里拉黑的人和作业）
 
     单独抽出来给关键词兜底那条路复用：它不经过 ``_fetch_ops_raw`` 的缓存，
     但黑名单口径必须一模一样，否则「拉黑了还从关键词里冒出来」。
@@ -535,6 +597,10 @@ def _unban(items):
     ban_ops = set(st.get('opBlacklist') or [])
     if ban_ops:
         items = [i for i in items if ('maa://%s' % i['meta'].get('id')) not in ban_ops]
+    ban_chars = _char_ban_map()
+    if ban_chars:
+        items = [i for i in items
+                 if not _content_char_banned(i.get('content') or {}, ban_chars)]
     return items
 
 
