@@ -385,41 +385,54 @@ def apply(plan_data, tid=None):
     tasks_want = plan_data.get('tasks') or ['startup', 'copilot']
     cop_opt = plan_data.get('copilot') or {}
 
+    tasks.step(tid, 'mapply', '建档案并写作业', 'run', '%d 个账号' % len(ok_rows))
     written = []
-    for r in ok_rows:
-        spec = {
-            'profile': r['profile'],
-            'baseProfile': base,
-            'accountName': r['accountName'],
-            'switchAccount': True,
-            'tasks': tasks_want,
-            'stages': plan_data.get('fightStages') or [],
-            'copilot': cop_opt,
-            'ops': r['ops'],
-            'runDirectly': plan_data.get('runDirectly', True),
-            'maaDir': d,
-        }
-        info = maaplan.ensure_profile(spec, d)
-        log('建档案「%s」（切号名 %s，%d 个任务）'
-            % (info['profile'], r['accountName'], len(info['tasks'])))
-        for s in info.get('skipped') or []:
-            log('[跳过] %s' % s)
+    for i, r in enumerate(ok_rows, 1):
+        pre = 'm:%s' % (r.get('file') or r['profile'] or i)
+        with tasks.namespace(pre, '[%s] ' % (r.get('name') or r['profile'] or '')):
+            tasks.step(tid, 'mapply:profile',
+                       '建档案 · %s' % (r.get('profile') or r.get('name')), 'run')
+            spec = {
+                'profile': r['profile'],
+                'baseProfile': base,
+                'accountName': r['accountName'],
+                'switchAccount': True,
+                'tasks': tasks_want,
+                'stages': plan_data.get('fightStages') or [],
+                'copilot': cop_opt,
+                'ops': r['ops'],
+                'runDirectly': plan_data.get('runDirectly', True),
+                'maaDir': d,
+            }
+            info = maaplan.ensure_profile(spec, d)
+            tasks.step(tid, 'mapply:profile', None, 'ok', info['profile'])
+            log('建档案「%s」（切号名 %s，%d 个任务）'
+                % (info['profile'], r['accountName'], len(info['tasks'])))
+            for s in info.get('skipped') or []:
+                log('[跳过] %s' % s)
         written.append((info['profile'], r))
 
     total = 0
     for i, (name, r) in enumerate(written, 1):
-        items = [{'copilotId': o['copilotId'], 'stageCode': o['stageCode'],
-                  'title': o['title'], 'variant': o.get('variant'),
-                  'name': o['stageCode']}
-                 for o in r['ops']]
-        log('[%d/%d] 给「%s」写 %d 份作业（切号名 %s）'
-            % (i, len(written), name, len(items), r['accountName']))
-        # auto_start=False：全部写完再统一启动，不然每写一个就拉起一次 MAA；
-        # account 带上：写盘时按各账号练度做干员替换（#92）
-        res = maa.apply_plan(items, profile=name, mode='replace',
-                             auto_start=False, tid=tid, maa_dir=d,
-                             account=r.get('file'))
-        total += res.get('added') or 0
+        pre = 'm:%s' % (r.get('file') or name)
+        with tasks.namespace(pre, '[%s] ' % (r.get('name') or name)):
+            items = [{'copilotId': o['copilotId'], 'stageCode': o['stageCode'],
+                      'title': o['title'], 'variant': o.get('variant'),
+                      'name': o['stageCode']}
+                     for o in r['ops']]
+            tasks.step(tid, 'mapply:ops', '写作业列表', 'run', '%d 份' % len(items))
+            log('[%d/%d] 给「%s」写 %d 份作业（切号名 %s）'
+                % (i, len(written), name, len(items), r['accountName']))
+            # auto_start=False：全部写完再统一启动，不然每写一个就拉起一次 MAA；
+            # account 带上：写盘时按各账号练度做干员替换（#92）
+            res = maa.apply_plan(items, profile=name, mode='replace',
+                                 auto_start=False, tid=tid, maa_dir=d,
+                                 account=r.get('file'))
+            added = res.get('added') or 0
+            tasks.step(tid, 'mapply:ops', None, 'ok', '写入 %d 条' % added)
+            total += added
+    tasks.step(tid, 'mapply', None, 'ok',
+               '档案 %d 个 / 作业 %d 份' % (len(written), total))
     log('全部写完，共 %d 份作业；MAA 启动后会自动开始' % total)
     return {'profiles': [n for n, _ in written], 'ops': total}
 
@@ -436,57 +449,68 @@ def run(plan_data, tid=None):
     log = tasks.log_factory(tid) if tid else (lambda *_: None)
     d = plan_data.get('maaDir') or ''
     rows = [r for r in plan_data.get('accounts') or [] if r.get('ops')]
+    tasks.step(tid, 'mrun_all', '逐号挂机', 'run', '%d 个账号' % len(rows))
     report = []
     for i, r in enumerate(rows, 1):
         name = r['profile']
-        log('=' * 40)
-        log('[%d/%d] 切换到账号「%s」（%s，切号名 %s）'
-            % (i, len(rows), r['name'], r['channel'] or '未知渠道', r['accountName']))
-        t0 = time.time()
-        try:
-            maa.set_current(name, d)          # 内部会先关掉正在跑的 MAA
-            ok = maa.launch(d)
-        except Exception as e:
-            log('切换失败：%s: %s' % (type(e).__name__, e))
-            report.append({'profile': name, 'accountName': r['accountName'],
-                           'state': 'failed', 'error': str(e), 'seconds': 0})
-            continue
-        if not ok:
-            log('MAA 没起来，跳过这个账号')
-            report.append({'profile': name, 'accountName': r['accountName'],
-                           'state': 'failed', 'error': 'MAA 启动失败', 'seconds': 0})
-            continue
+        pre = 'm:%s' % (r.get('file') or name)
+        with tasks.namespace(pre, '[%s] ' % (r.get('name') or name)):
+            tasks.step(tid, 'mrun', '挂机 · %s' % (r.get('name') or name), 'run', '档案 %s' % name)
+            log('=' * 40)
+            log('[%d/%d] 切换到账号「%s」（%s，切号名 %s）'
+                % (i, len(rows), r['name'], r['channel'] or '未知渠道', r['accountName']))
+            t0 = time.time()
+            try:
+                maa.set_current(name, d)          # 内部会先关掉正在跑的 MAA
+                ok = maa.launch(d)
+            except Exception as e:
+                log('切换失败：%s: %s' % (type(e).__name__, e))
+                tasks.step(tid, 'mrun', None, 'fail', str(e)[:60])
+                report.append({'profile': name, 'accountName': r['accountName'],
+                               'state': 'failed', 'error': str(e), 'seconds': 0})
+                continue
+            if not ok:
+                log('MAA 没起来，跳过这个账号')
+                tasks.step(tid, 'mrun', None, 'fail', 'MAA 启动失败')
+                report.append({'profile': name, 'accountName': r['accountName'],
+                               'state': 'failed', 'error': 'MAA 启动失败', 'seconds': 0})
+                continue
 
-        w = watch.start(d, profile=name, auto_resume=True,
-                        on_log=lambda m: log('  ' + m))
-        deadline = time.time() + max(15, MINUTES_PER_STAGE * len(r['ops']) + 10) * 60
-        snap = {}
-        while time.time() < deadline:
-            time.sleep(5)
-            snap = w.snap or {}
-            st = snap.get('state')
-            if st == 'done':
-                break
-            if st in ('failed', 'stalled') and w.gave_up:
-                # 同一关救不回来：别在这个账号上耗着
-                log('  「%s」救不回来，跳过这个账号的剩余关卡' % w.gave_up)
-                break
-        else:
-            log('  等了 %d 分钟还没跑完，先跳到下一个账号'
-                % int((time.time() - t0) / 60))
-        w.stop()
-        secs = int(time.time() - t0)
-        state = 'done' if snap.get('state') == 'done' else (snap.get('state') or 'timeout')
-        log('[%d/%d] 「%s」结束：%s，用了 %d 分 %d 秒，自动恢复 %d 次'
-            % (i, len(rows), r['name'], state, secs // 60, secs % 60, w.resume_count))
-        report.append({'profile': name, 'accountName': r['accountName'],
-                       'state': state, 'stage': snap.get('stage') or '',
-                       'resumed': w.resume_count, 'seconds': secs})
+            w = watch.start(d, profile=name, auto_resume=True,
+                            on_log=lambda m: log('  ' + m))
+            deadline = time.time() + max(15, MINUTES_PER_STAGE * len(r['ops']) + 10) * 60
+            snap = {}
+            while time.time() < deadline:
+                time.sleep(5)
+                snap = w.snap or {}
+                st = snap.get('state')
+                if st == 'done':
+                    break
+                if st in ('failed', 'stalled') and w.gave_up:
+                    # 同一关救不回来：别在这个账号上耗着
+                    log('  「%s」救不回来，跳过这个账号的剩余关卡' % w.gave_up)
+                    break
+            else:
+                log('  等了 %d 分钟还没跑完，先跳到下一个账号'
+                    % int((time.time() - t0) / 60))
+            w.stop()
+            secs = int(time.time() - t0)
+            state = 'done' if snap.get('state') == 'done' else (snap.get('state') or 'timeout')
+            tasks.step(tid, 'mrun', None, 'ok' if state == 'done' else 'fail',
+                       '结束：%s，%d 秒' % (state, secs))
+            log('[%d/%d] 「%s」结束：%s，用了 %d 分 %d 秒，自动恢复 %d 次'
+                % (i, len(rows), r['name'], state, secs // 60, secs % 60, w.resume_count))
+            report.append({'profile': name, 'accountName': r['accountName'],
+                           'state': state, 'stage': snap.get('stage') or '',
+                           'resumed': w.resume_count, 'seconds': secs})
     try:
         maa.close(d)
     except Exception:
         pass
     done = sum(1 for x in report if x['state'] == 'done')
+    tasks.step(tid, 'mrun_all', None,
+               'ok' if done == len(report) else 'fail',
+               '%d/%d 个账号正常结束' % (done, len(report)))
     log('=' * 40)
     log('多账号跑完：%d/%d 个账号正常结束' % (done, len(report)))
     return report

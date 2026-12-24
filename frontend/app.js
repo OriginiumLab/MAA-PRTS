@@ -52,11 +52,11 @@ function gameOf(a) {
 }
 
 /* ------------------------------------------------------ 黑名单（干员 / 作者 / 作业）
-   干员黑名单是纯显示层过滤：比对结论（可直接抄 / 差一人 / 需练度）不变，
-   只是屏蔽的干员 / 技能不再出现在搜索卡片与作业详情里。
-   条目 {name, skills}：skills 空 = 整个干员；勾了技能 = 只隐藏带对应技能
-   的要求（作业 chips、详情行有技能号，按它对位）。「缺 X / 练度不足 X」
-   徽标只跟干员走（缺人是缺这个人，与技能无关），只有整个干员被屏蔽才隐藏。
+   干员黑名单：需要被屏蔽干员（整名或指定技能）的作业，后端 _unban 直接不再返回，
+   避免「拉黑了煌，单煌作业还挂着却因为名字被隐藏显示成空卡片」；这里保留显示层
+   过滤只是为了兜底（旧结果缓存 / 作业集里之前加入的作业）。
+   条目 {name, skills}：skills 空 = 整个干员；勾了技能 = 只屏蔽要求该技能号的作业
+   （没写技能号按 1 技能算）。「缺 X / 练度不足 X」徽标与干员徽章同口径隐藏。
    作者 / 作业黑名单都在后端过滤（fetch_ops 出口按 uploader_id / maa://id 滤），
    软件级、不跟账号走，这里不参与。作业黑名单条目直接存 MAA 代码（maa://12345）。 */
 const charBL = () => {
@@ -1091,7 +1091,7 @@ function actChip(a, news) {
     title="${esc(a.name)}${a.prefix ? ' · ' + esc(a.prefix) : ''}${a.count ? '（' + a.count + ' 关）' : ''}">
     <span class="chip-name">${esc(a.name || a.id)}</span>
     ${a.prefix ? `<em class="chip-code">${esc(a.prefix)}</em>` : ''}
-    ${a.reprint ? '<i class="chip-rerun" title="复刻活动：去年打过的话，今年突袭没有首通奖励"><b>复</b><b>刻</b></i>' : ''}
+    ${a.reprint ? '<i class="chip-rerun" title="复刻活动：去年打过 → 普通照打 + 最后一关 EX 补突袭；没打过 → 全套（含 TR 教学关）"><b>复</b><b>刻</b></i>' : ''}
     ${isNew ? '<i class="chip-new">NEW</i>' : ''}
   </button>`;
 }
@@ -1875,7 +1875,9 @@ async function showOpDetail(op, variant) {
       const opUrl = '/api/op?id=' + op.id + (S.current ? '&file=' + encodeURIComponent(S.current) : '');
       api(opUrl).then(d => {
         const body = d.content || {};
-        const shown = visOpers(d.opers);
+        const allOpers = d.opers || [];
+        const shown = visOpers(allOpers);
+        const hiddenN = allOpers.length - shown.length;
         /* 作业简介：doc.details 是作者手写的自由文本，常有群号、推广链接。
            不筛行（怕误删关键说明），超过 7 行折叠，点「展开全文」看全。
            折叠判定必须等布局落地——弹窗刚插入时 clientHeight 还是 0 */
@@ -1940,9 +1942,14 @@ async function showOpDetail(op, variant) {
           (lackTrain.length ? `<div class="op-flag train">练度不够：<b>${esc(lackTrain.join('、'))}</b>（按这份作业的要求差了一档，补练度或者换一份）</div>` : '') +
           (lackOwn.length ? `<div class="op-flag train">还缺 <b>${esc(lackOwn.join('、'))}</b>（助战位只够补一个，这份作业现在打不了）</div>` : '');
         const skillless = shown.some(o => o.skillKnown === false);
+        const emptyOps = allOpers.length && hiddenN
+          ? `<div style="color:var(--text-3)">干员信息已在黑名单中隐藏（${hiddenN} 名）</div>`
+          : '<div style="color:var(--text-3)">无干员信息</div>';
+        const hiddenHint = (rows && hiddenN)
+          ? `<div class="onb-hint" style="margin-top:8px">另有 ${hiddenN} 名干员在黑名单中已隐藏</div>`
+          : '';
         $('#op-detail-body', el).innerHTML =
-          flags +
-          (rows || '<div style="color:var(--text-3)">无干员信息</div>') +
+          flags + (rows || emptyOps) + hiddenHint +
           (skillless
             ? '<div class="onb-hint bad" style="margin-top:10px">! 该账号用 MAA 干员识别建号，没有技能 / 专精 / 模组数据：判定只比精英化与等级，技能模组按已拥有处理，实际打之前请在 MAA 里确认。</div>'
             : '') +
@@ -2211,6 +2218,16 @@ function pollTask(tid, root, sel, onNew) {
     };
     /* 链路图节点：单独一条通道，别混进日志行里（日志要用原文，节点要用状态） */
     const steps = (t) => {
+      // 所有后台任务（弹窗里轮询的写配置 / 同步 / 签到 / 刷新练度）都自动挂进
+      // 右栏「任务进度」：用户 2026-12-17「链路显示时有时没有，所有任务都要
+      // 有进度」——以前只有助手 tool_result 那条路会 sideTaskWatch，其它轮询
+      // 只写自己的弹窗，右栏一块空白。sideTaskWatch 自带独立轮询直到任务结束，
+      // 弹窗关掉也不会停在「进行中」的旧节点上。
+      if (tid && !CHAT.sideTasks.has(tid) && typeof sideTaskWatch === 'function') {
+        sideTaskWatch(tid);
+      }
+      const st = tid ? CHAT.side.tasks.get(tid) : null;
+      if (st && t && t.title && st.name === '任务') st.name = t.title;
       if (onNew && t && t.steps) onNew([], '', t.owners || [], t.steps);
     };
     const tick = async () => {
@@ -4910,8 +4927,8 @@ function openAgentSettings(onSaved) {
    新增走搜索下拉：干员支持拼音首字母（lyyh→凛御银灰，/api/chars/suggest），
    从候选选中后按星级给技能勾选（6星三个 / 4·5星两个 / 3星一个 / 1·2星无），
    不勾=整个干员；作者输名字反查（/api/author/suggest），输纯数字直接当 id。
-   增删改即时保存；干员黑名单变了立即回刷当前搜索结果（纯显示过滤），
-   作者黑名单变了在关闭时重搜一次（过滤在后端）。 */
+   增删改即时保存；干员 / 作者黑名单都在后端过滤（干员按作业条目的
+   opers/groups 判断是否依赖被屏蔽干员），关闭时若改过就重搜当前结果。 */
 function openBlacklist(kind, onDone) {
   const isChar = kind === 'char';
   const key = isChar ? 'charBlacklist' : 'authorBlacklist';
@@ -4944,7 +4961,7 @@ function openBlacklist(kind, onDone) {
   modal(`
     <h3>${isChar ? '干员黑名单' : '作者黑名单'}</h3>
     <div class="sub">${isChar
-      ? '加入后，搜索结果与作业详情里不再显示（比对结论不变）；勾了技能就只屏蔽对应技能的要求，不勾 = 整个干员。'
+      ? '加入后，需要该干员的作业不再出现在搜索结果里；勾了技能就只屏蔽要求该技能的作业，不勾 = 整个干员。'
       : '按作业站作者屏蔽：该作者的作业不再出现在搜索结果里。'}</div>
     <div class="bl-add-wrap">
       <div class="path-row" style="margin-bottom:12px">
@@ -4963,7 +4980,11 @@ function openBlacklist(kind, onDone) {
     <div class="bl-list" id="bl-list"></div>
     <div class="modal-foot"><button class="btn-plain" id="bl-close">关闭</button></div>
   `, {
-    onClose: onDone,
+    onClose: () => {
+      if (onDone) onDone();
+      // 干员 / 作者黑名单都在后端过滤：改过就重搜一次当前结果让它立即生效
+      if (dirty && S.result && $('#search-input').value.trim()) doSearch();
+    },
     onMount(el, close) {
       const render = () => {
         const list = items();
@@ -5208,8 +5229,6 @@ function openBlacklist(kind, onDone) {
       });
       $('#bl-close', el).addEventListener('click', () => {
         close();
-        // 作者黑名单的过滤在后端：改过就重搜一次当前结果让它立即生效
-        if (!isChar && dirty && S.result && $('#search-input').value.trim()) doSearch();
       });
       render();
     }
@@ -7668,8 +7687,10 @@ const CHAT = {
 
    2026-12-16 用户口径：DS 结束，当期换成 **UR（未许之地·复刻）**，卡片只留
    现在真能跑的。
-   · UR 的作业集（UR-1~8）一条：复刻活动，去年打过的号只补 UR-EX-8 突袭；
-     普通关在「天空生活展会」、EX 关在「逃离哥伦比亚」两张散点图上；
+   · UR 的作业集（UR-1~8）一条：复刻活动（2026-12-17 口径）——去年打过的号
+     普通照打（UR-1~8）+ EX-1~7 普通 + UR-EX-8 普通+突袭；没打过的号要连
+     UR-TR-1 和 EX-1~8 的突袭一起打；普通关在「天空生活展会」、EX 关在
+     「逃离哥伦比亚」两张散点图上；
    · DS 关卡那批（DS-TR-1 / DS-1~8 / EX）**全部删掉**——活动 12/16 03:59
      结束，留着等于点出「活动不在了」；
    · UR 商店（平流层售楼处）留一条「清空 UR 商店」，黑名单沿用用户原话
@@ -7701,8 +7722,9 @@ function chatEmptyHtml() {
         跑歪了把日志发出来，我们照着改。</span>
     </div>
     <p>现在的活动是「未许之地」复刻（UR），下面几条点一下就能跑；不知道能干嘛就先点第一条：</p>
-    <p>UR 是复刻活动：去年打过的话先跟我说一声，只补 UR-EX-8 的突袭；普通关
-      UR-1~8 在「天空生活展会」、EX 关在「逃离哥伦比亚」，都是散点式关卡图。</p>`
+    <p>UR 是复刻活动：去年打过的话先跟我说一声——普通关照打（UR-1~8）、EX-1~7
+      只打普通、UR-EX-8 普通+突袭；没打过的话要连 UR-TR-1 和 EX 突袭一起打。
+      普通关在「天空生活展会」、EX 关在「逃离哥伦比亚」，都是散点式关卡图。</p>`
     + CHAT_STARTERS.map(([label, ask]) =>
       `<button class="chat-chip" data-ask="${esc(ask)}">${esc(label)}</button>`).join('');
 }

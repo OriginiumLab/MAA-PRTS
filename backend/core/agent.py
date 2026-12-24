@@ -662,7 +662,9 @@ TOOLS = [
           '的作业重挂（没候选就同一份再试），日志报「跑到哪几关 + 卡在哪 + 为什么」。'
           '用户说「把这个活动从头打到尾」「EX 和 S 都帮我清了」时用它。'
           '**调用前先跟用户确认：哪个活动、哪个号、有没有明说不要突袭**；'
-          '复刻活动还要问「去年打过吗」，打过 → 传 reprintDone=true。返回 taskId。',
+          '复刻活动还要问「去年打过吗」：没打过 → 全套（普通关含 TR 教学关，'
+          'EX/S 普通+突袭）；打过 → 传 reprintDone=true（普通照打、EX 全部'
+          '普通、只最后一关 EX 再补突袭）。返回 taskId。',
           {'stage': _STAGE,
            'account': _ACC,
            'tiers': {'type': 'array', 'items': {'type': 'string'},
@@ -676,9 +678,13 @@ TOOLS = [
                      'description': 'S 段要不要突袭，默认 true（新活动 S 突袭必打）。'
                                     '只有用户明说「S 不要突袭」才传 false'},
            'reprintDone': {'type': 'boolean',
-                           'description': '复刻活动专用：用户说去年打过 → true，'
-                                          '只补最后一关 EX 的突袭；去年没打过 / '
-                                          '新活动不用传'},
+                           'description': '复刻活动专用：用户说去年打过 → true。'
+                                          '普通照打（不含 TR 教学关）+ EX 全部'
+                                          '普通 + 最后一关 EX 再补突袭（UR：'
+                                          'UR-1~8 普通 + UR-EX-1~7 普通 + '
+                                          'UR-EX-8 普通+突袭），S 关不排；'
+                                          '去年没打过 / 新活动不用传（全套，'
+                                          '普通关含 TR 教学关）'},
            'wakeup': {'type': 'boolean',
                       'description': '默认 true（先唤醒到主界面）；游戏已经开着'
                                      '并停在关卡列表时传 false'},
@@ -1055,11 +1061,13 @@ def _tool_list_activities(args):
                                   'stage（如 UR-1），EX 关是 UR-EX-1（有 S 关的'
                                   '活动同理，前缀-S-1）。reprint=true 的是**复刻活动**：用户要刷'
                                   '它的 EX / S 时，先问「去年打过吗」——打过 → '
-                                  'skill_sweep 传 reprintDone=true（只补最后一关 '
-                                  'EX 的突袭）；没打过 → 按新活动全套（EX / S 的'
-                                  '普通+突袭都打）。**这条只影响排单，不代表某关'
-                                  '没有突袭，也不许据此推断**。'
-                                  'S 关和 EX 关一样都有普通+突袭两档')
+                                  '普通照打（不含 TR 教学关）+ EX 全部普通，只最后'
+                                  '一关 EX 再补突袭（UR：UR-1~8 普通 + UR-EX-1~7 '
+                                  '普通 + UR-EX-8 普通+突袭），S 不排，skill_sweep '
+                                  '传 reprintDone=true；没打过 → 全套（含 TR 教学'
+                                  '关 UR-1、UR-TR-1、UR-2~8；EX / S 普通+突袭都打）。'
+                                  '**这条只影响排单，不代表某关没有突袭，也不许据此'
+                                  '推断**。S 关和 EX 关一样都有普通+突袭两档')
     except Exception:
         pass
     return out
@@ -1254,6 +1262,9 @@ def _tool_apply_plan(args, session=None):
         [a for a in plan['accounts'] if a.get('ops')]),
         owners=[a.get('file') for a in plan['accounts'] if a.get('file')])
     def go():
+        tasks.step(tid, 'tool:apply', '多账号挂机', 'run',
+                   '%d 个账号%s' % (len(plan.get('accounts') or []),
+                                    '' if start else '（只写配置）'))
         try:
             res = multiacct.apply(plan, tid)
             tasks.log(tid, '开始跑 %d 个账号…' % len(res['profiles']))
@@ -1263,6 +1274,7 @@ def _tool_apply_plan(args, session=None):
             else:
                 tasks.finish(tid, result=res)
         except Exception as e:
+            tasks.step(tid, 'tool:apply', None, 'fail', str(e)[:60])
             tasks.finish(tid, error='%s: %s' % (type(e).__name__, e),
                          result={'traceback': traceback.format_exc()})
     threading.Thread(target=go, daemon=True, name='agent-apply').start()
@@ -1732,6 +1744,8 @@ def _start_build(payload):
                        owners=[r.get('file') for r in rows if r.get('file')])
 
     def go():
+        tasks.step(tid, 'build', '挂机（直连 MaaCore）', 'run',
+                   '%d 个账号' % len(rows))
         try:
             res = maaplan.run_plan(rows, {
                 'tasks': payload['tasks'],
@@ -2474,21 +2488,25 @@ build_run（mode=fight、keyword=1-7）。纯理智作战，不抄作业。
 **「这周活动帮我打一下」**
 list_activities 确认哪个 → build_run（mode=copy 或 daily_copy，keyword=活动前缀）
 
-**复刻活动（如 OS 雪山降临 1101）先问「去年打过吗」**（2026-12-10 口径，
-覆盖 2026-11-23 的「S 突袭没奖励」旧口径）：
-- **去年没打过** → 和新活动一样全套：普通 OS-1~10、EX-1~8 普通+突袭、
-  S-1~5 普通+突袭（首通奖励都还在）
-- **去年打过** → 只补 **EX-8 的突袭**（首通奖励只剩它），普通关、其它 EX 关、
-  S 关都不排
+**复刻活动（如 UR 未许之地复刻 / OS 雪山降临 1101）先问「去年打过吗」**
+（2026-12-17 口径，修正 2026-12-10「打过只剩 EX-8 突袭」的误读）：
+- **去年没打过** → 全套：普通关**含 TR 教学关**（UR-1、UR-TR-1、UR-2~8）、
+  EX 每关普通+突袭（UR-EX-1~EX-8 普通+突袭）、S 普通+突袭（有 S 关的话）
+- **去年打过** → **普通照样全打，只省掉重复的突袭**：普通关不含 TR 教学关
+  （UR-1~UR-8 普通）+ EX 全部普通（UR-EX-1~UR-EX-7 普通）+ **最后一关 EX
+  普通+突袭**（UR-EX-8 普通+突袭）；S 关不排
 - 收尾照旧：领奖励 + 搬商店（黑名单默认那四个）
 
-用户只说「挂一下 OS」时，**先问去年打过吗**，再按上面两条之一排，别自己猜。
-新活动的 EX / S 突袭**必打**（首通奖励都在突袭那档），不要漏。
+用户只说「挂一下 UR」时，**先问去年打过吗**，再按上面两条之一排，别自己猜。
+整活优先用 `skill_sweep(stage="UR")` 并按答案决定 `reprintDone`，别自己手拼
+stages 漏掉 TR-1 / 突袭。新活动的 EX / S 突袭**必打**（首通奖励都在突袭那档），
+不要漏。
 
 **「把这 5 个号的 OS 活动挂一下（普通、突袭、S、领奖、搬商店）」**
 1. list_accounts —— 看 `current`（用户在左侧点开的那个号）和各自的 `emulator`
-2. 复刻活动先问「去年打过吗」（OS 是复刻）：打过 → sweep 加 `"reprintDone":true`
-   （只补 EX-8 突袭）；没打过 → 照下面这套（EX/S 的突袭默认都打）
+2. 复刻活动先问「去年打过吗」（OS 是复刻）：没打过 → 照下面这套（含 TR 教学关，
+   EX/S 的突袭默认都打）；打过 → sweep 加 `"reprintDone":true`（普通照打：
+   普通关不含 TR + EX 全部普通 + 最后一关 EX 普通+突袭，S 不排）
 3. run_steps，一次说清哪些号、做哪几步：
    ```
    steps = [
@@ -2547,11 +2565,13 @@ run_status。state 是 stalled 就说卡在哪个节点，failed 就说原因。
 - skill_signin：森空岛签到
 - skill_weekly：**周目编排**——ST 剧情自动过、主线按序批量打、EX 收尾
 - skill_train：**培养干员**——升精英化 / 技能等级 / 专精，可一次排多个
-- skill_sweep：**一键扫图**——普通关 → EX（每关普通+突袭连着打）→ S（普通+
-  突袭），逐段重新导航 + 挂机。新活动的 EX / S 突袭默认都打（2026-12-10 口径），
-  只有用户明说「S 不要突袭」才传 sRaid=false；复刻活动去年打过就传
-  reprintDone=true（只补 EX-8 突袭）。用户说「这个活动从头打到尾」「EX 和 S
-  都清了」就用它，比 skill_weekly 更适合「只要战斗、不要剧情编排」的场景
+- skill_sweep：**一键扫图**——普通关（含 TR 教学关）→ EX（每关普通+突袭连着
+  打）→ S（普通+突袭），逐段重新导航 + 挂机。新活动的 EX / S 突袭默认都打
+  （2026-12-10 口径），只有用户明说「S 不要突袭」才传 sRaid=false；复刻活动
+  去年打过就传 reprintDone=true（普通照打、不含 TR 教学关，EX 全部普通、只
+  最后一关 EX 补突袭，UR 即 UR-1~8 + UR-EX-1~7 普通 + UR-EX-8 普通+突袭，
+  S 不排）。用户说「这个活动从头打到尾」「EX 和 S 都清了」就用它，比
+  skill_weekly 更适合「只要战斗、不要剧情编排」的场景
 - skill_tool：**MAA 小工具（牛杂）**——`name="wartime_press"` 战时新闻委员会
   （TL）、`name="os_rd"` 喀兰贸易技术研发部（OS）、`name="event_shop"` 活动商店。
   三项都自己导航到活动地图再点入口。只给「小游戏」这种泛称时**必须带 prefix**
@@ -2583,8 +2603,9 @@ run_status。state 是 stalled 就说卡在哪个节点，failed 就说原因。
     {"skill":"claim","prefix":"OS"},
     {"skill":"tool","name":"event_shop","prefix":"OS"}])
   ```
-  （OS 是复刻活动：先问「去年打过吗」，打过 → sweep 那步加
-  `"reprintDone":true`，只补 EX-8 突袭；没打过 → 照上面这套全打。
+  （OS 是复刻活动：先问「去年打过吗」，没打过 → 照上面这套全打（含 TR 教学关、
+  EX/S 突袭）；打过 → sweep 那步加 `"reprintDone":true`（普通照打：普通关不含
+  TR + EX 全部普通 + 最后一关 EX 普通+突袭，S 不排）。
   **别一个号一个号地调 skill**——那样前一个还在跑，后一个就抢同一台模拟器）
 - **联排先按模拟器分组，导航各归各的**：看 list_accounts 的 `emulator`，
   同一台的号排成一串、不同台的并行；每个号的**导航必须是它这一组自己的
@@ -2806,12 +2827,14 @@ MAA 的 StartUp 三次「回到主界面」也全认错（两路一起点，界�
   **不要**跟用户说「突袭打不了」——作业站有突袭作业就能排；真搜不到突袭
   作业时日志里会写「这关没有突袭作业，只打普通」，**照实转告用户**，别
   顺着自己刚才说的话继续吹。
-- **复刻活动的 EX / S：先问「去年打过吗」**（2026-12-10 口径，覆盖 2026-11-22
-  的旧口径）：list_activities 里 `reprint: true`（如 OS = 雪山降临1101）或活动
-  导航标了复刻的，用户说要刷它时：
-  - **去年打过** → 只补 **最后一关 EX 的突袭**（首通奖励只剩它），调 skill_sweep
-    传 `reprintDone=true`，普通关、其它 EX 关、S 关都不排；
-  - **去年没打过**（或这是新活动）→ 和新活动一样全套：EX 普通+突袭、S 普通+突袭。
+- **复刻活动的 EX / S：先问「去年打过吗」**（2026-12-17 口径，修正 2026-12-10
+  「打过只补 EX-8 突袭」的旧口径）：list_activities 里 `reprint: true`（如 UR
+  = 未许之地复刻）或活动导航标了复刻的，用户说要刷它时：
+  - **去年打过** → **普通照打 + 只最后一关 EX 补突袭**：普通关不含 TR 教学关
+    （UR-1~UR-8 普通）+ EX 全部普通（UR-EX-1~UR-EX-7 普通）+ 最后一关 EX 普通+
+    突袭（UR-EX-8 普通+突袭）；S 关不排。调 skill_sweep 传 `reprintDone=true`；
+  - **去年没打过**（或这是新活动）→ 全套：普通关含 TR 教学关（UR-1、UR-TR-1、
+    UR-2~8）+ EX 每关普通+突袭（UR-EX-1~EX-8）+ S 普通+突袭。
   「去年打过」只影响排单范围，不代表某关没有突袭，也不许据此推断。
 - **换作业要真的换**：用户说「用 41624 那份」「换成令的单核」时，先 find_ops
   拿到 copilotId，再调 skill_fight 时用 ops=[{stage, copilotId}] 钉住。只把

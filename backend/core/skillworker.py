@@ -41,6 +41,9 @@ def main(payload_path):
     tag = payload.get('tag') or multiproc.group_tag(g)
     wtid = tasks.create(name, log_path=payload.get('log') or None,
                         prefix=('[%s]' % tag) if tag else '')
+    # 链路图节点实时同步给父进程（父任务把这份快照并进自己的 steps，右栏
+    # 才有进度；见 multiproc.run_group 的 stepsp）
+    tasks.set_mirror(wtid, payload.get('mirror') or '')
     log = tasks.log_factory(wtid)
     results, report = {}, []
     lock = threading.Lock()
@@ -48,8 +51,9 @@ def main(payload_path):
     try:
         if kind == 'plan':
             from . import maaplan
-            report = maaplan._run_group(g, payload.get('spec') or {},
-                                        wtid, log) or []
+            report = maaplan._run_group(
+                g, payload.get('spec') or {}, wtid, log,
+                ns_prefix=str(g.get('address') or 'g')) or []
         elif kind == 'one':
             # 单个 skill（run_skill）：本进程已经有一路在跑 MaaCore 时，
             # 那一路被搬到这里跑（同一进程两个实例会互相打断）

@@ -4198,7 +4198,8 @@ def check_battle_retry(tmp):
     ④ skill_sweep 的分段顺序：普通关 → EX 普通 → EX 突袭 → S 关
     ⑤ S 段默认也打突袭（2026-12-10 新口径：S 突袭必打），只有
        s_raid=False 才只普通
-    ⑥ 复刻活动去年打过 → 只补最后一关 EX 的突袭
+    ⑥ 复刻活动（2026-12-17 口径）：没打过全套（含 TR 教学关）；去年打过 →
+       普通照打（不含 TR）+ EX 全部普通 + 最后一关 EX 再补突袭
     """
     _reset_config(tmp)
     from core import copilot, maaplan, resources, skills
@@ -4363,20 +4364,27 @@ def check_battle_retry(tmp):
         segs5, _ = skills._sweep_segments('SV', lambda *_: None, s_raid=False)
         assert [s['variant'] for s in segs5] == ['normal', 'both', 'normal'], segs5
 
-        # ⑥ 复刻活动：去年打过 → 只补最后一关 EX 的突袭（OS 是复刻）
+        # ⑥ 复刻活动（2026-12-17 口径）：去年打过 → 普通照打（不含 TR 教学关）
+        # + EX 全部普通 + 最后一关 EX 再补突袭；没打过 → 全套（含 TR 教学关）
         resources.resolve = lambda kw: {
             'mode': 'activity', 'title': '雪山降临1101', 'stages': [
                 {'code': 'OS-1', 'story': False},
+                {'code': 'OS-TR-1', 'story': False},
                 {'code': 'OS-EX-2', 'story': False},
                 {'code': 'OS-EX-8', 'story': False},
                 {'code': 'OS-S-1', 'story': False}]}
         segs6, _ = skills._sweep_segments('OS', lambda *_: None,
                                           reprint_done=True)
         assert [(s['name'], s['variant'], s['codes']) for s in segs6] == [
-            ('OS-EX-8·突袭', 'raid', ['OS-EX-8'])], segs6
-        # 去年没打过 = 新活动口径：EX / S 都普通+突袭
+            ('普通关', 'normal', ['OS-1']),
+            ('EX 关', 'normal', ['OS-EX-2']),
+            ('EX 关·末关普通+突袭', 'both', ['OS-EX-8'])], segs6
+        # 去年没打过 = 新活动口径：普通关含 TR 教学关，EX / S 都普通+突袭
         segs6b, _ = skills._sweep_segments('OS', lambda *_: None)
-        assert [s['variant'] for s in segs6b] == ['normal', 'both', 'both'], segs6b
+        assert [(s['name'], s['variant'], s['codes']) for s in segs6b] == [
+            ('普通关', 'normal', ['OS-1', 'OS-TR-1']),
+            ('EX 关·普通+突袭', 'both', ['OS-EX-2', 'OS-EX-8']),
+            ('S 关·普通+突袭', 'both', ['OS-S-1'])], segs6b
         # 不是复刻（DS 没标 reprint）：「去年打过」不生效，仍按全套排
         resources.resolve = lambda kw: {
             'mode': 'activity', 'title': '星星不愿入睡', 'stages': [
@@ -9177,6 +9185,12 @@ def main():
                 lambda: check_task_steps(tmp))
         r.check('B100 未许之地复刻导航（UR 模板/分区/商店奖励 + DS 结束态收尾）',
                 lambda: check_event_ur(tmp))
+        r.check('B101 复刻活动排单口径修正（打过照打普通 + EX 末关突袭 / 没打过含 TR 全套）',
+                lambda: check_event_reprint_rule(tmp))
+        r.check('B102 翻车只重挂翻车分区 + 所有任务都有进度节点',
+                lambda: check_retry_and_all_progress(tmp))
+        r.check('B103 干员黑名单过滤作业（单煌 v1 作业不再出现 / 详情提示已隐藏）',
+                lambda: check_char_blacklist_filter(tmp))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -11786,6 +11800,385 @@ def check_event_ur(tmp):
     assert not any(r.get('reprint') and r.get('prefix') != 'UR' for r in acts[:3]), \
         '复刻标记只给当下这一期（UR），否则会顶占快捷栏'
 
+
+
+def check_event_reprint_rule(tmp):
+    """B101 复刻活动「去年打过 / 没打过」排单口径（2026-12-17 用户口径）
+
+    用户 2026-12-17 截图反馈：助手以为打过只需要打 UR-EX-8 的突袭，实际——
+      · 打过：UR-1~UR-8 普通 + UR-EX-1~UR-EX-7 普通 + UR-EX-8 普通+突袭；
+      · 没打过：UR-1、UR-TR-1、UR-2~8 + UR-EX-1~UR-EX-8 普通+突袭。
+    旧口径「打过 → 只补最后一关 EX 的突袭」作废（2026-12-10 那条只有后半句
+    「EX-8 补突袭」对，普通关和 EX 普通全被误删了）。
+    """
+    _reset_config(tmp)
+    from core import skills
+
+    log = []
+    # ---- ① 没打过（默认 / 新活动）：普通关含 TR 教学关，EX 全部普通+突袭 ----
+    segs, title = skills._sweep_segments('UR', log.append)
+    assert title.startswith('未许之地'), title
+    assert [(s['name'], s['variant'], s['codes']) for s in segs] == [
+        ('普通关', 'normal',
+         ['UR-1', 'UR-TR-1', 'UR-2', 'UR-3', 'UR-4', 'UR-5', 'UR-6', 'UR-7',
+          'UR-8']),
+        ('EX 关·普通+突袭', 'both',
+         ['UR-EX-%d' % i for i in range(1, 9)])], segs
+
+    # ---- ② 去年打过：普通照打（不含 TR）+ EX 全部普通 + UR-EX-8 普通+突袭 ----
+    log2 = []
+    segs2, _ = skills._sweep_segments('UR', log2.append, reprint_done=True)
+    assert [(s['name'], s['variant'], s['codes']) for s in segs2] == [
+        ('普通关', 'normal', ['UR-%d' % i for i in range(1, 9)]),
+        ('EX 关', 'normal', ['UR-EX-%d' % i for i in range(1, 8)]),
+        ('EX 关·末关普通+突袭', 'both', ['UR-EX-8'])], segs2
+    assert any('去年打过' in x and 'UR-EX-8' in x for x in log2), log2
+    assert all('UR-TR-1' not in c for s in segs2 for c in s['codes']), segs2
+
+    # ---- ③ 打过 + 用户明说只要普通：最后一关的突袭也不补 ----
+    segs3, _ = skills._sweep_segments('UR', lambda *_: None,
+                                      reprint_done=True, raid='normal')
+    assert [(s['variant'], s['codes'][0], len(s['codes'])) for s in segs3] == [
+        ('normal', 'UR-1', 8), ('normal', 'UR-EX-1', 8)], segs3
+
+    # ---- ④ 打过 + 只挑 EX 段：仍只补最后一关突袭 ----
+    segs4, _ = skills._sweep_segments('UR', lambda *_: None,
+                                      reprint_done=True, tiers=['ex'])
+    assert [(s['name'], s['variant'], s['codes']) for s in segs4] == [
+        ('EX 关', 'normal', ['UR-EX-%d' % i for i in range(1, 8)]),
+        ('EX 关·末关普通+突袭', 'both', ['UR-EX-8'])], segs4
+
+    # ---- ⑤ 助手提示词 / 前端文案同步（旧口径「只补最后一关 EX 突袭」清干净）----
+    base = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    agent_src = open(os.path.join(base, 'backend', 'core', 'agent.py'),
+                     encoding='utf-8').read()
+    assert '只补最后一关' not in agent_src and '只补 **最后一关' not in agent_src
+    assert '只补 **EX-8 的突袭**' not in agent_src
+    assert 'UR-1、UR-TR-1、UR-2~8' in agent_src, '没写清没打过要含 TR-1'
+    assert 'UR-EX-8 普通+突袭' in agent_src, '没写清打过要打 UR-EX-8 普通+突袭'
+    js = open(os.path.join(base, 'frontend', 'app.js'),
+              encoding='utf-8').read()
+    assert '只补 UR-EX-8 的突袭' not in js, '前端空态还写着旧口径'
+    assert 'UR-TR-1' in js and 'UR-EX-8' in js, '前端空态没把两种口径写清'
+
+
+def check_retry_and_all_progress(tmp):
+    """B102 翻车只重挂翻车分区 + 所有任务都有进度节点（2026-12-17）
+
+    用户截图反馈两件事：
+      ① UR-7 翻车后脚本没换作业重挂 UR-7，反而重新导航去 EX 区挂 EX 了；
+      ② 右栏「任务进度」链路图时有时没有——他要所有任务都有进度。
+    钉住：
+      · ``_run_tail`` 第一段链报错就停，绝不接着导航去下一个分区；
+      · ``_retry_failed`` 首段也按它自己的分区导航，且这一段又报错就停，
+        不往下一个分区跑；
+      · tasks 命名空间 / step_factory / mirror 合并在多账号与多开下都生效；
+      · finish 正常收尾不留转圈的 run 节点；一个节点都没有也补一条兜底；
+      · 各任务入口（刷新练度 / 抽卡同步 / 签到 / 一键长草 / 多账号 /
+        助手建号）都有打点；前端轮询任何任务都会挂进右栏链路图。
+    """
+    _reset_config(tmp)
+    sys.path.insert(0, os.path.join(REPO, 'backend'))
+    from core import maaplan, maaplan as _mp, tasks, skills
+    import time as _t
+
+    # ---- ① 首轮分段：第一段翻车就停手，不许再去导航 EX 区 ----
+    class FlakyEng:
+        def __init__(self):
+            self.appended, self.chains = [], []
+
+        def append(self, typ, params):
+            self.appended.append((typ, params))
+            self.chains.append({'chain': typ, 'ok': False,
+                                'why': '不是三星（漏怪）'})
+
+        def start(self):
+            return True
+
+    rows = [{'stage_name': 'UR-7', 'filename': 'UR-7_1.json',
+             'is_raid': False},
+            {'stage_name': 'UR-EX-1', 'filename': 'UR-EX-1_1.json',
+             'is_raid': False}]
+    spec = {'copilotList': rows}
+    naved, left = [], []
+    old = (maaplan._navigate, maaplan._leave_result, maaplan._wait_run,
+           maaplan._copilot_params)
+    maaplan._navigate = lambda c, st, log, client=None, strict=False, **kw: (
+        naved.append(st) or (True, 'ok'))
+    maaplan._leave_result = lambda c, sp, st, log: (left.append(st) or True)
+    maaplan._wait_run = lambda eng, total, log, state: True
+    maaplan._copilot_params = lambda rs, sp: {'copilot_list': rs}
+    try:
+        eng = FlakyEng()
+        state0 = {}
+        talk = []
+        ok = maaplan._run_tail(
+            eng, [('Copilot', maaplan._copilot_params(rows, spec))],
+            spec, state0, talk.append, {'adb_path': 'x', 'address': 'y'},
+            'dir', _t.time() + 3600, can_reuse_nav=True)
+        assert ok, '段循环提前停了，返回值不该是 False'
+        assert len(eng.appended) == 1, ('UR-7 翻车后还去挂了 EX 段', eng.appended)
+        assert 'UR-EX-1' not in naved, ('不该导航去 EX 区', naved)
+        assert state0.get('seg_aborted') is True, state0
+        assert any('后面的段先不跑' in x for x in talk), talk
+
+        # ---- ② 换作业重挂：首段也导航到翻车关自己的分区，且又失败就停 ----
+        naved.clear()
+        left.clear()
+        state = {
+            'stage': 'UR-7',
+            'results': [{'stage': 'UR-7', 'ok': False, 'why': '不是三星',
+                         'at': 0, 'cid': 1}],
+            'tried': {'UR-7@normal': 1, 'UR-EX-1@normal': 2},
+            'by_file': {}, 'cid_of': {}, 'last_log': 0,
+        }
+        spec2 = {
+            'copilotList': [
+                {'filename': 'UR-7_1.json', 'stage_name': 'UR-7'},
+                {'filename': 'UR-EX-1_2.json', 'stage_name': 'UR-EX-1'}],
+            'retry': {'maxRounds': 1,
+                      'pool': {'UR-7@normal': [1, 11],
+                               'UR-EX-1@normal': [2, 22]}},
+        }
+        new_rows = [{'stage_name': 'UR-7', 'filename': 'UR-7_11.json',
+                     'is_raid': False},
+                    {'stage_name': 'UR-EX-1',
+                     'filename': 'UR-EX-1_22.json', 'is_raid': False}]
+        old_prep = maaplan.prepare_copilot
+        old_conn = maaplan._nav_step
+        nav_calls = []
+
+        def fake_nav(st, conn, stage, log, **kw):
+            nav_calls.append(stage)
+            return True, 'ok'
+
+        maaplan.prepare_copilot = lambda ops, d, **k: new_rows
+        maaplan._nav_step = fake_nav
+        try:
+            eng2 = FlakyEng()
+            logs = []
+            maaplan._retry_failed(eng2, spec2, state, logs.append, tmp,
+                                  _t.time() + 600, conn={'adb_path': 'x'})
+            # 第一段（UR-7）重挂前要导航到 UR-7 所在分区，而不是停在 EX 地图
+            assert nav_calls and nav_calls[0] == 'UR-7', \
+                ('重挂首段没导航回 UR-7 分区', nav_calls)
+            assert 'UR-EX-1' not in nav_calls, \
+                ('UR-7 又失败后还往 EX 分区跑', nav_calls)
+            assert len(eng2.appended) == 1, eng2.appended
+            assert any('后面的段先不跑' in x for x in logs), logs
+        finally:
+            maaplan.prepare_copilot = old_prep
+            maaplan._nav_step = old_conn
+    finally:
+        (maaplan._navigate, maaplan._leave_result, maaplan._wait_run,
+         maaplan._copilot_params) = old
+
+    # ---- ③ 链路节点：命名空间 / step_factory 捕获 / 镜像合并 ----
+    tid = tasks.create('进度测试')
+    try:
+        assert (tasks.get(tid) or {}).get('steps') == []
+        with tasks.namespace('acct:a.json', '[A号] '):
+            fac = tasks.step_factory(tid)
+            tasks.step(tid, 'plan', '排计划', 'run')
+            fac('st:UR-7:normal', 'UR-7', 'ok', '打完')
+            with tasks.namespace('sub', '·'):
+                tasks.step(tid, 'x', '嵌套', 'ok')
+        tasks.step(tid, 'g', '外面', 'ok')
+        by_key = {x['key']: x for x in tasks.get(tid)['steps']}
+        assert 'acct:a.json/plan' in by_key, by_key
+        assert by_key['acct:a.json/plan']['label'] == '[A号] 排计划', by_key
+        # step_factory 在创建时把命名空间记死，别的线程照样带前缀
+        assert 'acct:a.json/st:UR-7:normal' in by_key, by_key
+        assert 'acct:a.json/sub/x' in by_key, by_key
+        assert by_key['acct:a.json/sub/x']['label'].startswith('[A号] '), by_key
+        assert 'g' in by_key, by_key
+        tasks.finish(tid, result={})
+        st = {x['key']: x['status'] for x in tasks.get(tid)['steps']}
+        assert all(v != 'run' for v in st.values()), st
+    finally:
+        pass
+
+    # ---- ④ finish 收尾：正常不给转圈 / 失败染红并中断更早的 / 空任务兜底 ----
+    t2 = tasks.create('收尾测试')
+    tasks.step(t2, 'a', '第一步', 'run')
+    tasks.step(t2, 'b', '第二步', 'run')
+    tasks.finish(t2, result={'ok': True})
+    st2 = {x['key']: x['status'] for x in tasks.get(t2)['steps']}
+    assert st2 == {'a': 'ok', 'b': 'ok'}, st2
+
+    t3 = tasks.create('失败测试')
+    tasks.step(t3, 'a', '第一步', 'run')
+    tasks.step(t3, 'b', '第二步', 'run')
+    tasks.finish(t3, error='RuntimeError: 炸了')
+    by3 = {x['key']: x for x in tasks.get(t3)['steps']}
+    assert by3['b']['status'] == 'fail' and '炸了' in by3['b']['detail'], by3
+    assert by3['a']['status'] == 'skip', by3
+
+    t4 = tasks.create('空任务')
+    tasks.finish(t4, result={'ok': True})
+    assert tasks.get(t4)['steps'][0]['key'] == 'task', tasks.get(t4)['steps']
+    t5 = tasks.create('空失败任务')
+    tasks.finish(t5, error='ValueError: 没跑起来')
+    n5 = tasks.get(t5)['steps'][0]
+    assert n5['key'] == 'task' and n5['status'] == 'fail', n5
+    assert '没跑起来' in n5['detail'], n5
+
+    # ---- ⑤ 多开子进程节点镜像合并进父任务 ----
+    tp = tasks.create('父任务')
+    tc = tasks.create('子任务')
+    mp = os.path.join(tmp, 'mirror-%s.steps' % tp)
+    try:
+        tasks.set_mirror(tc, mp)
+        with tasks.namespace('acct:child.json', '[子号] '):
+            tasks.step(tc, 'acct', '开跑', 'run')
+            tasks.step(tc, 'acct', None, 'ok', '跑了 3 步')
+        n = tasks.mirror_steps(mp, tp)
+        assert n >= 1, n
+        byp = {x['key']: x for x in tasks.get(tp)['steps']}
+        assert 'acct:child.json/acct' in byp, byp
+        assert byp['acct:child.json/acct']['status'] == 'ok', byp
+        assert byp['acct:child.json/acct']['label'].startswith('[子号] '), byp
+        tasks.finish(tp, result={})
+        tasks.finish(tc, result={})
+    except Exception:
+        raise
+
+    # ---- ⑥ 每个 skill 至少一个 sk: 节点（哪怕内部没有细节点）----
+    ts = tasks.create('技能节点测试')
+    skills.SKILLS['_b102'] = ('测试技能：打个招呼',
+                              lambda p, l, tid=None: {'ok': True})
+    try:
+        r = skills._call_skill('_b102', {}, lambda *_: None, ts)
+        assert r.get('ok') is True, r
+        bys = {x['key']: x for x in tasks.get(ts)['steps']}
+        assert 'sk:_b102' in bys and bys['sk:_b102']['status'] == 'ok', bys
+    finally:
+        skills.SKILLS.pop('_b102', None)
+        tasks.finish(ts, result={})
+
+    # ---- ⑦ 各任务入口 / 多开接线都有打点（源码钉住，防以后新入口忘打）----
+    def src_of(*parts):
+        return open(os.path.join(REPO, *parts), encoding='utf-8').read()
+
+    checks = [
+        (('backend', 'core', 'skills.py'), ("skey = 'sk:%s' % name",
+                                            "tasks.step(tid2, 'batch'",
+                                            "tasks.step(tid, 'acct'",
+                                            "tasks.step(tid, 'skill'")),
+        (('backend', 'core', 'maaplan.py'), ("tasks.step(tid, 'run_plan'",
+                                             "tasks.step(tid, 'apply'",
+                                             "tasks.step(tid, 'tool:connect'",
+                                             "tasks.step(tid, 'tool:run'")),
+        (('backend', 'core', 'maa.py'), ("'maa:apply'",
+                                         "tasks.step(tid, 'maa:write'")),
+        (('backend', 'core', 'accounts.py'), ("tasks.step(tid, 'refresh'",)),
+        (('backend', 'core', 'updater.py'), ("tasks.step(tid, skey",
+                                             "tasks.step(tid, rkey")),
+        (('backend', 'core', 'gacha.py'), ("tasks.step(tid, 'gacha'",)),
+        (('backend', 'core', 'signin.py'), ("tasks.step(tid, 'signin'",)),
+        (('backend', 'core', 'daily.py'), ("tasks.step(tid, 'daily'",)),
+        (('backend', 'core', 'multiacct.py'), ("tasks.step(tid, 'mapply'",
+                                               "tasks.step(tid, 'mrun'")),
+        (('backend', 'core', 'agent.py'), ("tasks.step(tid, 'tool:apply'",
+                                          "tasks.step(tid, 'build'")),
+        (('backend', 'core', 'api.py'), ("tasks.step(tid, 'multi'",)),
+        (('backend', 'core', 'multiproc.py'), ("'mirror': stepsp",
+                                               "tasks.mirror_steps(path, tid)")),
+        (('backend', 'core', 'skillworker.py'), ("tasks.set_mirror(wtid",
+                                                 "payload.get('mirror')")),
+        (('frontend', 'app.js'), ("sideTaskWatch(tid);",
+                                  "const steps = (t) => {")),
+    ]
+    for parts, needles in checks:
+        src = src_of(*parts)
+        for nd in needles:
+            assert nd in src, (parts, nd)
+
+
+def check_char_blacklist_filter(tmp):
+    """B103 干员黑名单真正过滤作业（2026-12-24）
+
+    群友反馈：把煌加进干员黑名单后搜 14-2，单煌的 v1 老作业 maa://36651
+    还在结果里；点进详情因为黑名单把煌那行隐藏掉，显示成「无干员信息」。
+    根因不是 v1 解析失败（opers 仍是 [{name, skill}]，detail_opers 能正常
+    给出默认练度），而是干员黑名单只在显示层藏名字、后端 _unban 没滤作业。
+    钉住：
+      · 整名拉黑：要求该干员的作业从 fetch_ops / _unban 出口消失（含 v1
+        无 requirements 的单煌作业），但 groups「任一即可」还有别人时保留；
+      · 只拉黑某技能：只滤要求该技能号的作业，没写技能按 1 技能算；
+      · detail_opers 对 v1 作业仍能给出干员 + implied 默认练度（不是解析坏了）；
+      · 前端：黑名单关闭时重搜；详情全被隐藏时给「已在黑名单中隐藏」，不再说无干员信息。
+    """
+    from core import copilot, settings
+    _reset_config(tmp)
+
+    v1 = {
+        'minimum_required': 'v4.0.0',
+        'stage_name': 'tough_14-01',
+        'actions': [{'type': 'Deploy', 'name': '煌', 'location': [9, 5],
+                     'direction': 'Up'}],
+        'doc': {'title': '第十四章 慈悲灯塔 - 14-2（磨难） - 作战对策会议'},
+        'groups': [],
+        'opers': [{'name': '煌', 'skill': 2, 'skill_usage': 0}],
+    }
+    ops = copilot.detail_opers(v1)
+    assert len(ops) == 1 and ops[0]['name'] == '煌', ops
+    assert ops[0]['req'].get('implied') is True, ops[0]['req']
+
+    fake = [
+        {'meta': {'id': 36651, 'uploader_id': '7661'}, 'content': v1},
+        {'meta': {'id': 1, 'uploader_id': '1'}, 'content': {
+            'stage_name': 'tough_14-01', 'groups': [],
+            'opers': [{'name': '银灰', 'skill': 3}]}},
+        {'meta': {'id': 2, 'uploader_id': '2'}, 'content': {
+            'stage_name': 'tough_14-01', 'groups': [],
+            'opers': [{'name': '煌', 'skill': 1}, {'name': '银灰', 'skill': 3}]}},
+        {'meta': {'id': 3, 'uploader_id': '3'}, 'content': {
+            'stage_name': 'tough_14-01', 'groups': [
+                {'name': '二选一', 'opers': [{'name': '煌', 'skill': 2},
+                                             {'name': '史尔特尔', 'skill': 3}]}],
+            'opers': []}},
+        {'meta': {'id': 4, 'uploader_id': '4'}, 'content': {
+            'stage_name': 'tough_14-01', 'groups': [
+                {'name': '单煌组', 'opers': [{'name': '煌', 'skill': 2}]}],
+            'opers': []}},
+    ]
+    orig = copilot._fetch_ops_raw
+    copilot._fetch_ops_raw = lambda stage, pages=2, min_rating=0, force=False: list(fake)
+    try:
+        stage = {'stageId': 'tough_14-01', 'code': '14-2'}
+        ids = lambda: [i['meta']['id'] for i in copilot.fetch_ops(stage)]
+        assert ids() == [36651, 1, 2, 3, 4], ids()
+
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': []}]})
+        assert ids() == [1, 3], ids()          # 单煌/含煌/全煌组都滤掉
+
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': [1]}]})
+        assert ids() == [36651, 1, 3, 4], ids()  # 只滤要求一技能的
+
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': [2]}]})
+        assert ids() == [1, 2, 3], ids()        # 36651 要求 2 技能被滤
+
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': [1, 2]}]})
+        assert ids() == [1, 3], ids()
+
+        # 没写技能号按 1 技能算（与前端 operHidden 一致）
+        settings.save({'charBlacklist': [{'name': '煌', 'skills': [1]}]})
+        z = {'meta': {'id': 9, 'uploader_id': '9'},
+             'content': {'stage_name': 's', 'opers': [{'name': '煌'}]}}
+        assert copilot._unban([z]) == [], '没写 skill 应按 1 技能命中'
+    finally:
+        copilot._fetch_ops_raw = orig
+        settings.save({'charBlacklist': []})
+
+    js = open(os.path.join(REPO, 'frontend', 'app.js'), encoding='utf-8').read()
+    assert '需要该干员的作业不再出现在搜索结果里' in js
+    assert '干员信息已在黑名单中隐藏' in js
+    assert "if (dirty && S.result && $('#search-input').value.trim()) doSearch();" in js
+    py = open(os.path.join(REPO, 'backend', 'core', 'copilot.py'),
+              encoding='utf-8').read()
+    assert '_content_char_banned' in py
 
 if __name__ == '__main__':
     sys.exit(main())

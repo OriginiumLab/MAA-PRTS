@@ -481,16 +481,21 @@ def start_sync(file: str, token: str, meta: dict) -> str:
     holder = {}
 
     def go():
-        log = tasks.log_factory(holder['tid'])
+        tid = holder['tid']
+        log = tasks.log_factory(tid)
+        tasks.step(tid, 'gacha', '同步抽卡记录', 'run',
+                   meta.get('nickName') or file)
         try:
             log('账号：%s（%s）' % (meta.get('nickName') or file,
                                    '终末地' if meta.get('game') == 'endfield' else '明日方舟'))
             res = sync(file, token, meta, log=log)
-            tasks.finish(holder['tid'], result=res)
+            tasks.step(tid, 'gacha', None, 'ok', '记录已同步')
+            tasks.finish(tid, result=res)
         except Exception as e:
             import traceback
+            tasks.step(tid, 'gacha', None, 'fail', str(e)[:60])
             log('✗ %s' % e)
-            tasks.finish(holder['tid'], error='%s: %s' % (type(e).__name__, e),
+            tasks.finish(tid, error='%s: %s' % (type(e).__name__, e),
                          result={'traceback': traceback.format_exc()})
 
     tid = tasks.create(title, None)

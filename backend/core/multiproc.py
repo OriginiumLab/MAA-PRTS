@@ -141,11 +141,16 @@ def run_group(kind, tid, idx, payload, log, who='默认模拟器'):
     """
     base = os.path.join(settings.DEBUG_DIR, 'tasks', '%s-g%d' % (tid, idx))
     logp, resp, payp = base + '.log', base + '.json', base + '.payload'
+    # 子进程的链路图节点实时写一份快照到这里，父进程并进自己的任务（用户
+    # 2026-12-17：「链路显示时有时没有，所有任务都要有进度」——多开时节点
+    # 原来只活在子进程内存里，父任务 steps 一直是空的，右栏整块不显示）
+    stepsp = base + '.steps'
     body = dict(payload)
     body.update({'kind': kind, 'log': logp, 'result': resp,
+                 'mirror': stepsp,
                  'tag': payload.get('tag') or group_tag(body.get('group') or {})})
     key = (tid, idx)
-    for p in (logp, resp):
+    for p in (logp, resp, stepsp):
         try:
             os.remove(p)
         except OSError:
@@ -170,8 +175,10 @@ def run_group(kind, tid, idx, payload, log, who='默认模拟器'):
     try:
         while proc.poll() is None:
             pos = tail_lines(logp, pos, log)
+            _merge_steps(stepsp, tid)
             time.sleep(0.35)
         pos = tail_lines(logp, pos, log)
+        _merge_steps(stepsp, tid)
     finally:
         with _RUN_LOCK:
             _RUNNING.pop(key, None)
@@ -183,6 +190,7 @@ def run_group(kind, tid, idx, payload, log, who='默认模拟器'):
         log('[组 %s] 已按你的要求停下（这一组，别的组还在跑）' % who)
         try:
             os.remove(payp)
+            os.remove(stepsp)
         except OSError:
             pass
         return {}, [], True
@@ -199,6 +207,16 @@ def run_group(kind, tid, idx, payload, log, who='默认模拟器'):
     try:
         os.remove(payp)
         os.remove(resp)
+        os.remove(stepsp)
     except OSError:
         pass
     return got.get('results') or {}, got.get('report') or [], False
+
+
+def _merge_steps(path, tid):
+    """把子进程写的链路图快照并进父任务（文件不在/没变就静默跳过）"""
+    try:
+        from . import tasks
+        tasks.mirror_steps(path, tid)
+    except Exception:                            # noqa: BLE001 合并失败不能拖垮任务
+        pass

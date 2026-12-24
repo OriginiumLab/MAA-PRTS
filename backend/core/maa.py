@@ -298,6 +298,7 @@ def apply_plan(items, profile=None, mode='replace', auto_start=True, tid=None, m
     owned = copilot.owned_of(account)
 
     log('MAA 目录：%s' % d)
+    tasks.step(tid, 'maa:fetch', '取齐作业', 'run', '%d 份' % len(items))
     # 先校验配置可读、档案存在，再关进程：目录配错 / gui.new.json 损坏时
     # 任务反正会失败，不能先把用户的 MAA 白杀了（#53）
     cfg = _load_cfg(d)
@@ -323,6 +324,7 @@ def apply_plan(items, profile=None, mode='replace', auto_start=True, tid=None, m
         fetched[cid] = (content, flags, sname)
     if fetched:
         log('作业已就绪 %d 份' % len(fetched))
+        tasks.step(tid, 'maa:fetch', None, 'ok', '作业已就绪 %d 份' % len(fetched))
 
     want = os.path.normcase(os.path.normpath(d))
     rows = list_running()
@@ -330,14 +332,17 @@ def apply_plan(items, profile=None, mode='replace', auto_start=True, tid=None, m
     others = [r for r in rows if _dir_of(r) != want]
     if mine:
         log('检测到该目录的 MAA 正在运行（PID %s），先关闭…' % ' / '.join(map(str, mine['pids'])))
+        tasks.step(tid, 'maa:close', '关闭运行中的 MAA', 'run')
         if not close(d):
             # 关不掉还硬写，运行中的 MAA 会在退出时把内存态回写、
             # 本次 TaskList 直接被覆盖丢失
             raise RuntimeError('MAA 关闭失败（PID %s），请手动退出 MAA 后重试'
                                % ' / '.join(map(str, mine['pids'])))
         log('MAA 已关闭')
+        tasks.step(tid, 'maa:close', None, 'ok', '已关闭')
     else:
         log('MAA 未运行')
+        tasks.step(tid, 'maa:close', '关闭运行中的 MAA', 'skip', 'MAA 没在运行')
     if others:
         log('其他目录的 MAA 在跑（%d 个），不动它们' % len(others))
 
@@ -418,17 +423,27 @@ def apply_plan(items, profile=None, mode='replace', auto_start=True, tid=None, m
     cfg.setdefault('Configurations', {})[profile] = target
     if 'Current' in cfg:
         cfg['Current'] = profile
+    tasks.step(tid, 'maa:write', '写入配置', 'run')
     _save_cfg(cfg, maa_dir=d)
     log('已写入配置「%s」，作业列表 %d 条（本次新增 %d）' % (profile, len(task_list), len(new_entries)))
+    tasks.step(tid, 'maa:write', None, 'ok',
+               '配置「%s」共 %d 条（新增 %d）'
+               % (profile, len(task_list), len(new_entries)))
 
     started = False
     if auto_start:
         log('启动 MAA…')
+        tasks.step(tid, 'maa:start', '启动 MAA', 'run')
         try:
             started = launch(d)
             log('MAA 已启动' if started else 'MAA 启动后未检测到进程，请手动打开')
+            tasks.step(tid, 'maa:start', None, 'ok' if started else 'fail',
+                       '已启动' if started else '没检测到 MAA 进程')
         except Exception as e:
             log('启动失败：%s' % e)
+            tasks.step(tid, 'maa:start', None, 'fail', str(e)[:60])
+    else:
+        tasks.step(tid, 'maa:start', '启动 MAA', 'skip', '只写配置不启动')
 
     return {'profile': profile, 'taskCount': len(task_list),
             'added': len(new_entries), 'files': files, 'started': started}
@@ -439,12 +454,17 @@ def start_apply(items, profile=None, mode='replace', auto_start=True, maa_dir=No
     holder = {}
 
     def go():
+        tasks.step(holder['tid'], 'maa:apply', '写入 MAA 配置', 'run', title)
         try:
             res = apply_plan(items, profile, mode, auto_start, holder['tid'],
                              maa_dir=maa_dir, account=account)
+            tasks.step(holder['tid'], 'maa:apply', None, 'ok',
+                       '作业 %d 条' % (res.get('taskCount') or 0))
             tasks.finish(holder['tid'], result=res)
         except Exception as e:
             import traceback
+            tasks.step(holder['tid'], 'maa:apply', None, 'fail',
+                       '%s: %s' % (type(e).__name__, e))
             tasks.finish(holder['tid'], error='%s: %s' % (type(e).__name__, e),
                          result={'traceback': traceback.format_exc()})
 

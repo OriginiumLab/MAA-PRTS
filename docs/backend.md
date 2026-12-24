@@ -856,22 +856,28 @@ EX-1 之后又往后补了一关凑数，白烧一整轮理智。预检会把前
 
 - `_sweep_segments` 把活动拆成「普通关 / EX / S 关」。老活动没有 S 关就只有
   两段；`tiers` 可以只挑一段，`raid` 控制 EX 与 S（both/raid/normal）。
+  普通关段**含 TR 教学关**（2026-12-17：没打过的人要清 UR-TR-1；顺序照资源包
+  流程顺序，UR-TR-1 落在 UR-1 和 UR-2 之间）。
 - **S 段默认也打突袭**（2026-12-10 用户口径，覆盖 2026-11-23 的「S 突袭没奖励」）：
   新活动的 EX / S 突袭必打，首通奖励都在突袭那档。`s_raid` 默认 `True`，
   只有用户明说「S 不要突袭」才传 `sRaid=false`；`raid='normal'` 时 S 段也跟着
   只普通。段名分别是 `S 关·普通+突袭` / `S 关·突袭` / `S 关`。
-- **复刻活动：去年打过只补最后一关 EX 的突袭**（2026-12-10）：`reprint_done=True`
+- **复刻活动：去年打过 → 普通照打 + 最后一关 EX 补突袭**（2026-12-17 口径，
+  修正 2026-12-10「只补最后一关 EX 突袭」）：`reprint_done=True`
   （`skill_sweep` 的 `reprintDone`）且导航条目 `eventnav.ENTRIES[...]['reprint']`
-  为真时，直接返回一段 `OS-EX-8·突袭`，普通关 / 其它 EX 关 / S 关都不排——
-  去年打过的话首通奖励只剩最后一关 EX 的突袭。不是复刻活动时忽略这个参数并
-  打一行日志（照新活动全套）。判断活动是不是复刻只认导航条目的 `reprint`，
+  为真时，返回三段：`普通关`（不含 TR 教学关，UR-1~8）、`EX 关`（前几关全部
+  普通，UR-EX-1~7）、`EX 关·末关普通+突袭`（最后一关，UR-EX-8，`both`）；S 关
+  不排。用户明说「只要普通」`raid='normal'` 时最后一关的突袭也不补；明说只
+  打突袭 `raid='raid'` 时整段 EX 只排突袭。不是复刻活动时忽略这个参数并打
+  一行日志（照新活动全套）。判断活动是不是复刻只认导航条目的 `reprint`，
   别在 `_sweep_segments` 里另抄一份。
 - **EX 的普通与突袭不拆段**（2026-12-10 用户口径）：`raid='both'` 时是一段
   `EX 关·普通+突袭`、`variant='both'`，段内按关卡交错——EX-1 普 → EX-1 突 →
   EX-2 普 …。两档的作业阵容往往一模一样，先全普通再全突袭等于把同一套编队
   来回重做一遍；交错由 `_select_ops` 的 `both` 分支保证（每关 `_add` 普通
   紧接 `_add` 突袭）。**别在 `_sweep_segments` 里把 codes 展开成重复项**：
-  段里每关只出现一次，展开是 `_select_ops` 的事。
+  段里每关只出现一次，展开是 `_select_ops` 的事。复刻「去年打过」例外：前几关
+  只普通（一段），最后一关单独一段 `末关普通+突袭`（`both`）。
 - `_select_ops` 的 `raid='auto'`（`skill_fight` 没传难度）在活动 **EX / S 关**
   上按 `both` 排（2026-12-10：突袭必打），其余关卡仍只排普通；用户明说
   「普通」（`raid='normal'`）时一律只普通，不许升级。
@@ -1350,7 +1356,7 @@ Daydream Collection，里面是「通关 DS-x 领奖」；美梦时间点进去�
 'OS': {
     'name': '雪山降临1101',
     'until': '2026-12-23',          # 关卡 12-02 结束，商店还开到 12-23
-    'reprint': True,                # 复刻：前端标「复刻」、助手会问突袭
+    'reprint': True,                # 复刻：前端标「复刻」、助手会先问「去年打过吗」
     'closed': True,                 # 三个关卡节点全打了「作战已结束」的叉
     # 横幅让给新活动了，入口是终端页 ATTENTION 区那张卡片
     'entry': {'tpl': 'OS_card.png', 'roi': [616, 110, 274, 133],
@@ -1381,8 +1387,9 @@ Daydream Collection，里面是「通关 DS-x 领奖」；美梦时间点进去�
   导航**之前**就返回「已经结束了，关卡入口关了——只能进活动商店」，别白跑一趟
   地图再报错。分区清空之后 `_near_map()` 认不出「自己在不在活动地图上」，所以
   再给一条 `map`（拿商店节点当锚），不然每进一次商店都要绕一圈主界面。
-- `reprint`：复刻活动。前端快捷栏挂「复刻」标记；助手据此在用户要刷 EX / S 时
-  先问「要不要打突袭、去年打过吗」（见 `docs/agent.md`）。
+- `reprint`：复刻活动。前端快捷栏挂「复刻」标记；助手据此在用户要刷时先问
+  「去年打过吗」——打过 → 普通照打 + EX 全部普通 + 最后一关 EX 补突袭；
+  没打过 → 全套（含 TR 教学关），见 `docs/agent.md`。
 - `active()` 把 `closed` 的活动排到后面，所以「最新活动」落到正在开的那期
   （现在是 UR 复刻），不会给已结束的 DS / OS。
 
@@ -3232,3 +3239,60 @@ CDK 的存法和内置助手的 `agent.key` 完全一致：`vault.protect()` →
 **故意跳过要写清楚**：`noSwitch`（用户说不用切号）、`assumeStageList`（直跑，
 界面已在关卡列表）都不跑那一步，但会补一个 `skip` 节点说明「按用户要求」——
 链上少一段跟「程序漏了唤醒」在界面上长得一样，必须能区分。
+
+### 所有任务都有进度 + 翻车只重挂翻车分区（2026-12-17）
+
+用户截图反馈两件事：① UR-7 翻车后脚本没换作业重挂 UR-7，反而导航去 EX 挂 EX；
+② 链路图时有时没有，「所有任务都要有进度」。
+
+**翻车分区**：
+
+- `_run_tail` 每段 `_wait_run` 回来后看 `eng.chains[seg_mark:]`：有 `ok=False`
+  的链就置 `state['seg_aborted'] = True` 并 **break**，不会接着跨分区导航去挂
+  后面的段（交给 `_retry_failed` 换作业重挂这一关）。
+- `_retry_failed` 每段同样看链结果，这一段又报错就 break，不往下一个分区跑；
+  首段（`si == 0`）有 `conn` 时也按 `seg['from']` 导航一次，避免上一轮界面残留
+  在别的分区时把 UR-7 排到 EX 地图上。
+
+**每个任务入口都有节点**：
+
+- `tasks.namespace(prefix, label)` 上下文管理器 + `_step` 的前缀参数；多账号共用
+  一个 tid 时每个号套 `acct:<file>` 前缀和 `[昵称] ` 标签；`step_factory(tid)`
+  在创建时把当前命名空间记死（MaaCore 回调线程拿不到线程局部变量）。
+- `tasks._run_group`（skills）每号 `acct` 节点；`skills._call_skill` 每个 skill
+  自动留 `sk:<name>` 节点；`run_batch` / `run_skill` / `run_custom` / `run_plan`
+  / `apply`（maaplan 与 maa）/ `_run_tail` 等均有首尾节点。
+- 刷新练度（`accounts.start_refresh` + `updater.sync_one/sync_many`，每 token
+  `sync:*`、每角色 `role:*`）、抽卡同步（`gacha.start_sync`）、签到
+  （`signin.start`）、一键长草（`daily.run_async`）、多账号写配置与挂机
+  （`multiacct.apply/run`，每号 `m:*` 命名空间 + `mapply*` / `mrun*`）、
+  助手建号（`agent`）、多账号 API（`api_multi_apply`）都打了节点。
+- `tasks.finish`：失败时把**最新** `run` 节点染红并写错误首行、更早的 `run` 改
+  `skip`「已中断」；正常结束时把残留 `run` 改 `ok`；一个节点都没有时兜底补一条
+  `task` 节点（ok/fail），保证不是空白。
+- **多开子进程镜像**：`multiproc.run_group` 把 `debug/tasks/<tid>-g<idx>.steps`
+  路径写进 payload，`skillworker.main` 对子任务 `tasks.set_mirror(wtid, ...)`，
+  `tasks._step` / `finish` 原子写快照；父进程在 tail 循环里
+  `tasks.mirror_steps(stepsp, tid)` 并进自己的 `steps`。
+
+### 干员黑名单按作业过滤（2026-12-24）
+
+群友反馈：把「煌」加入干员黑名单后搜 14-2，单煌的 v1 老作业 `maa://36651`
+仍出现在结果里；点进详情「干员与要求」却显示「无干员信息」，复制进 MAA 才发现
+是单煌作业。**根因不是 v1 作业解析失败**：v1 的 `opers` 仍是
+`[{name, skill, skill_usage}]`（只是没有 `requirements`），`detail_opers` 会
+正常给出干员并按星级补默认练度（`implied=True`）；问题是干员黑名单以前只在
+前端显示层用 `visOpers` 藏掉干员名，后端 `copilot._unban` 只滤作者 / 作业
+黑名单，没滤依赖被屏蔽干员的作业——于是卡片剩下一个空阵容、详情什么都不显示。
+
+修复（`copilot.py`）：
+
+- `_char_ban_map()` 读 `charBlacklist`：`{归一化名字: set(技能号)}`，skills 为空 =
+  整个干员，只勾技能号 = 只屏蔽要求该技能的作业。
+- `_op_char_banned()` / `_content_char_banned()`：顶层 `opers` 每个都必选，任一
+  命中即判这份作业被屏蔽；`groups` 是「满足任一即可」，只有整组全被屏蔽
+  （一个能用的都没有）才屏蔽。没写 `skill` 按 1 技能算，与前端
+  `operHidden`（`Number(o.skill) || 1`）一致。
+- `_unban()` 在出口加上这层过滤——缓存里存全量，黑名单增删立即生效；普通搜索
+  `fetch_ops` 与关键词兜底 `keyword_search` 都走 `_unban`，口径一致。
+- `detail_opers` 不改：v1 作业仍能正常展示干员与默认练度。

@@ -469,9 +469,11 @@ def run_async(plan_data):
 
     def go():
         import traceback
+        tasks.step(tid, 'daily', '一键长草', 'run', '%d 个账号' % len(rows))
         try:
             tasks.finish(tid, result=run(plan_data, tid))
         except Exception as e:                      # noqa: BLE001
+            tasks.step(tid, 'daily', None, 'fail', str(e)[:60])
             tasks.finish(tid, error='%s: %s' % (type(e).__name__, e),
                          result={'traceback': traceback.format_exc()})
 

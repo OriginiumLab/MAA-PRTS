@@ -436,6 +436,8 @@ def _run_updater(tid, token=None, alias=None, with_skins=False):
     # 让 skland 把重试提示也打到界面日志里
     updater.skland.set_logger(log)
 
+    tasks.step(tid, 'refresh', '同步账号练度', 'run',
+               alias or ('全部 token' if not token else '单个 token'))
     if token:
         # token 密文随同步成功的账号文件落盘（R4）。DPAPI 不可用（罕见）
         # 就跳过加密，不影响同步本身——失败时 token 不落盘，界面里还能重试
@@ -452,10 +454,10 @@ def _run_updater(tid, token=None, alias=None, with_skins=False):
         return updater.sync_one(token, alias or '', settings.accounts_dir(),
                                 log, with_skins=with_skins,
                                 cache_path=settings.subprof_cache(),
-                                skd_meta=skd_meta)
+                                skd_meta=skd_meta, tid=tid)
     return updater.sync_many(load_tokens(), settings.accounts_dir(),
                              log, with_skins=with_skins,
-                             cache_path=settings.subprof_cache())
+                             cache_path=settings.subprof_cache(), tid=tid)
 
 
 def start_refresh(token=None, alias=None, with_skins=False, title=None):
@@ -469,9 +471,13 @@ def start_refresh(token=None, alias=None, with_skins=False, title=None):
             res = _run_updater(holder['tid'], token, alias, with_skins)
             rows = list_accounts()
             if isinstance(res, dict) and res.get('fail'):
+                tasks.step(holder['tid'], 'refresh', None, 'fail',
+                           '%d 个 token 同步失败' % res['fail'])
                 tasks.finish(holder['tid'], result={'accountCount': len(rows)},
                              error='%d 个 token 同步失败（看日志）' % res['fail'])
                 return
+            tasks.step(holder['tid'], 'refresh', None, 'ok',
+                       '同步完成 %d 个账号' % len(rows))
             newest = None
             if token and isinstance(res, dict) and res.get('files'):
                 newest = res['files'][0]['file']

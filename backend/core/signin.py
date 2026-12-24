@@ -227,13 +227,22 @@ def start(file: str = '') -> str:
     holder = {}
 
     def go():
-        log = tasks.log_factory(holder['tid'])
+        tid = holder['tid']
+        log = tasks.log_factory(tid)
+        tasks.step(tid, 'signin', '森空岛每日签到', 'run', file or '全部账号')
         try:
             res = run(file, log=log)
-            tasks.finish(holder['tid'], result=res)
+            cnt = (res or {}).get('counts') or {}
+            tasks.step(tid, 'signin', None,
+                       'fail' if cnt.get('fail') else 'ok',
+                       '成功 %d · 已签 %d · 失败 %d'
+                       % (cnt.get('ok') or 0, cnt.get('already') or 0,
+                          cnt.get('fail') or 0))
+            tasks.finish(tid, result=res)
         except Exception as e:
+            tasks.step(tid, 'signin', None, 'fail', str(e)[:60])
             log('✗ %s' % e)
-            tasks.finish(holder['tid'], error='%s: %s' % (type(e).__name__, e),
+            tasks.finish(tid, error='%s: %s' % (type(e).__name__, e),
                          result={'traceback': traceback.format_exc()})
 
     tid = tasks.create(title, None)
