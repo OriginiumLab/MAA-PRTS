@@ -9012,6 +9012,24 @@ def check_mirror_source(tmp):
          appupdate._cache[0], mirror.KEY_PATH) = keep
 
 
+def _during_ur(check, tmp):
+    """这四组断言都以 2026-12-16 的活动表为样本，不能跟着 CI 当天过期。
+
+    只为 active() 缺省的日期提供场景时间，显式指定的日期仍按原样检查。
+    """
+    from datetime import date
+    from unittest.mock import patch
+    from core import eventnav
+
+    active = eventnav.active
+
+    def active_at_ur(today=None):
+        return active(today or date(2026, 12, 16))
+
+    with patch.object(eventnav, 'active', active_at_ur):
+        check(tmp)
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -9071,14 +9089,14 @@ def main():
         r.check('B41 每关只打要打的档（默认突袭/@后缀逐关/不再垫普通）', lambda: check_raid_order(tmp))
         r.check('B42 工具调用断链自愈 + 点名作业真的生效', lambda: check_agent_tool_chain(tmp))
         r.check('B43 逐关战报 + 失败换作业重挂 + 分段扫图', lambda: check_battle_retry(tmp))
-        r.check('B44 当期活动导航（有效期/指代/模板/点结算页/名单核对）', lambda: check_event_nav(tmp))
+        r.check('B44 当期活动导航（有效期/指代/模板/点结算页/名单核对）', lambda: _during_ur(check_event_nav, tmp))
         r.check('B45 资源包缺分区（EX/S 推断/默认不补前置/突袭不降级）', lambda: check_stage_infer(tmp))
-        r.check('B46 牛杂小工具（小游戏/活动商店/黑名单位置/卡教程提示）', lambda: check_maa_tool(tmp))
+        r.check('B46 牛杂小工具（小游戏/活动商店/黑名单位置/卡教程提示）', lambda: _during_ur(check_maa_tool, tmp))
         r.check('B47 卫戍协议（核心检测/版本目录扫描/状态兜底/MAA 连接默认值/选项清洗/核心补丁）', lambda: check_garrison(tmp))
         r.check('B48 干员替换（塞1←黍1：匹配/写入/干员组/不触发边界）', check_copilot_substitution)
         r.check('B49 定时任务（清洗/下次运行/链式串接/参数解析）', lambda: check_scheduler(tmp))
         r.check('B50 切号名绑定（配置文件优先/手填优先/助手存尾号）', lambda: check_account_bind(tmp))
-        r.check('B51 复刻活动 OS + TL 收尾（只留商店/复刻标记/最新活动指向 OS）', lambda: check_event_os(tmp))
+        r.check('B51 复刻活动 OS + TL 收尾（只留商店/复刻标记/最新活动指向 OS）', lambda: _during_ur(check_event_os, tmp))
         r.check('B52 多 MAA 多模拟器编排 + 领奖 skill + 默认用当前账号',
                 lambda: check_multi_emu_batch(tmp))
         r.check('B53 多开三处硬伤（分区直点/地址传到 MaaCore/严格不换设备/日志落盘）',
@@ -9176,7 +9194,7 @@ def main():
         r.check('B99 任务链路图：节点幂等 / 逐关染色 / 失败收尾',
                 lambda: check_task_steps(tmp))
         r.check('B100 未许之地复刻导航（UR 模板/分区/商店奖励 + DS 结束态收尾）',
-                lambda: check_event_ur(tmp))
+                lambda: _during_ur(check_event_ur, tmp))
         r.check('B101 MuMu 桌面弹窗（授权 / 规则归属 / 回滚与恢复）', check_mumu_ads)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
