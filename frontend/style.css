@@ -312,6 +312,22 @@ input:focus, select:focus, button:focus-visible { outline: none; }
   background: rgba(94, 234, 212, 0.06);
 }
 
+.mumu-ads:not([hidden]) {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  flex: 0 0 40px; margin-top: 9px; border-radius: var(--radius-sm);
+  font-size: 13px; font-weight: 600; color: var(--mint);
+  border: 1px solid rgba(var(--mint-rgb), .28); background: var(--mint-dim);
+}
+.mumu-ads svg { width: 17px; height: 17px; }
+html[data-theme="light"] .mumu-ads { color: color-mix(in srgb, var(--mint) 56%, var(--text)); }
+.mumu-ads:hover, .mumu-ads:focus-visible { border-color: var(--mint); }
+.mumu-ads:disabled { cursor: wait; opacity: .65; }
+.mumu-ads-dialog { margin: auto; color: var(--text); }
+.mumu-ads-dialog::backdrop { background: rgba(var(--shade), .68); backdrop-filter: blur(6px); }
+.mumu-ads-dialog p { margin-top: 10px; font-size: 13px; color: var(--text-2); line-height: 1.7; }
+.mumu-ads-dialog .modal-foot { background: none; padding-top: 4px; }
+.mumu-ads-dialog button:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+
 .side-foot {
   margin-top: 12px; padding-top: 12px;
   border-top: 1px solid var(--line);

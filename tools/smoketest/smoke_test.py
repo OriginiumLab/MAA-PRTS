@@ -9177,6 +9177,7 @@ def main():
                 lambda: check_task_steps(tmp))
         r.check('B100 未许之地复刻导航（UR 模板/分区/商店奖励 + DS 结束态收尾）',
                 lambda: check_event_ur(tmp))
+        r.check('B101 MuMu 桌面弹窗（授权 / 规则归属 / 回滚与恢复）', check_mumu_ads)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -11785,6 +11786,66 @@ def check_event_ur(tmp):
     assert acts[0].get('count') == 17, ('UR 关数', acts[0])
     assert not any(r.get('reprint') and r.get('prefix') != 'UR' for r in acts[:3]), \
         '复刻标记只给当下这一期（UR），否则会顶占快捷栏'
+
+
+def check_mumu_ads():
+    """B101 MuMu 桌面弹窗：只读状态、操作方向、提权结果和脚本回滚。"""
+    from pathlib import Path
+    from unittest.mock import patch
+    from core import mumu_ads as ads
+
+    assert ads._SERVICES == ('MuMuNxService.exe', 'MuMuPlayerService.exe')
+    script = Path(ads.__file__).with_suffix('.ps1')
+    src = script.read_text(encoding='utf-8')
+    assert ads._IFEO in src and ads._OWNER in src
+    assert "$services = @('MuMuNxService', 'MuMuPlayerService')" in src
+    with patch.object(ads, '_supported', return_value=False), patch.object(ads, '_run') as run:
+        assert ads.status() == 'unsupported'
+        assert not ads.apply('block')['ok']
+        run.assert_not_called()
+
+    clear = (False, False, False)
+    blocked = (True, True, False)
+    external = (False, True, False)
+    with patch.object(ads, '_supported', return_value=True), patch.object(ads, '_rule') as read:
+        for pair, state in [([clear, clear], 'clear'), ([external, external], 'external'),
+                            ([blocked, external], 'blocked'), ([blocked, clear], 'partial'),
+                            ([(False, False, True), clear], 'conflict'),
+                            ([(True, False, True), clear], 'partial')]:
+            read.side_effect = pair
+            assert ads.status() == state, state
+        read.side_effect = PermissionError('denied')
+        assert ads.status() == 'error'
+
+    with patch.object(ads, 'status') as status, patch.object(ads, '_run') as run:
+        try:
+            ads.apply('block & echo invalid')
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('非白名单操作必须拒绝')
+        status.return_value = 'blocked'
+        assert not ads.apply('block')['ok']  # 已被另一窗口移除，不能反向恢复
+        with ads._lock:
+            assert not ads.apply('restore')['ok']
+        run.assert_not_called()
+        for action, before, code, after, ok in [
+                ('block', 'clear', -1, 'clear', False), ('block', 'clear', 0, 'partial', False),
+                ('block', 'clear', 10, 'blocked', True), ('block', 'clear', 11, 'blocked', True),
+                ('restore', 'blocked', 21, 'blocked', False), ('restore', 'partial', 0, 'clear', True)]:
+            status.side_effect = [before, after]
+            run.return_value = code
+            result = ads.apply(action)
+            assert result['ok'] == ok and result['state'] == after, result
+            if code == 11:
+                assert '重启' in result['message']
+
+    # 只加载函数定义，注册表、进程和防火墙均用内存替身，绝不提权。
+    ps = 'powershell.exe' if os.name == 'nt' else shutil.which('pwsh')
+    if ps:
+        test = Path(__file__).with_name('mumu_ads_test.ps1').read_text(encoding='utf-8')
+        subprocess.run([ps, '-NoProfile', '-NonInteractive', '-Command', test],
+                       cwd=REPO, check=True, timeout=30)
 
 
 if __name__ == '__main__':

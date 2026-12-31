@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from core import accounts, api, applog, appupdate, settings, tasks, version  # noqa: E402
+from core import accounts, api, applog, appupdate, mumu_ads, settings, tasks, version  # noqa: E402
 
 WEB = settings.static_dir()
 LOG_PATH = settings.LOG_PATH
@@ -356,7 +356,14 @@ class Bridge:
             'webDir': WEB,
             'logPath': LOG_PATH,
             'native': True,
+            'mumuAds': mumu_ads.status(),
         }
+
+    def mumu_ads_status(self):
+        return mumu_ads.status()
+
+    def mumu_ads_apply(self, action):
+        return mumu_ads.apply(action)
 
     def open_folder(self, which='accounts'):
         """打开项目内的数据目录（accounts / config / logs / root）"""

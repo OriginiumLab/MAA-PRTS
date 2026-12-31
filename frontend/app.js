@@ -223,6 +223,7 @@ async function boot() {
     if (bridge) {
       document.documentElement.classList.add('native');
       try { S.appInfo = await bridge.app_info(); } catch (e) { }
+      if (S.appInfo) renderMumuAds(S.appInfo.mumuAds);
     }
     const d = await api('/api/bootstrap');
     S.settings = d.settings;
@@ -2760,6 +2761,55 @@ function wireSklandLogin(m, doneHtml) {
 
 /* ------------------------------------------------------------ 设置 */
 function nativeApi() { return (window.pywebview && window.pywebview.api) || null; }
+
+function renderMumuAds(state) {
+  const btn = $('#btn-mumu-ads');
+  btn.hidden = !state || state === 'unsupported';
+  $('span', btn).textContent = ({
+    clear: '移除 MuMu 弹窗广告',
+    blocked: '恢复 MuMu 弹窗广告',
+    partial: '清理 MuMu 拦截规则',
+  })[state] || 'MuMu 弹窗广告';
+}
+
+async function manageMumuAds() {
+  const btn = $('#btn-mumu-ads'), bridge = nativeApi();
+  if (btn.disabled || !bridge) return;
+  btn.disabled = true;
+  let state;
+  try {
+    // 别的窗口或工具可能已改过规则。确认后只提交这次选定的动作，绝不自动反转。
+    state = await bridge.mumu_ads_status();
+    renderMumuAds(state);
+    if (state === 'external') return toast('其他工具已拦截 MuMu 弹窗，请在原工具中恢复', 'warn', 5000);
+    if (state === 'conflict') return toast('MuMu 广告服务已有其他调试设置，已保留原设置', 'warn', 5000);
+    if (!['clear', 'blocked', 'partial'].includes(state)) {
+      return toast('无法读取 MuMu 弹窗规则，请检查注册表访问权限', 'err', 5000);
+    }
+    const remove = state === 'clear';
+    const dialog = $('#mumu-ads-dialog');
+    $('#mumu-ads-title').textContent = $('span', btn).textContent;
+    $('#mumu-ads-detail').textContent = remove
+      ? '仅拦截 Windows 桌面右下角的弹窗，不影响模拟器内和开屏广告。将结束广告进程，通过注册表阻止它再次启动，并尝试添加出站防火墙规则。可随时在这里恢复。'
+      : '将撤销 MAA-PRTS 添加的注册表和防火墙规则，保留其他工具的设置。重新启动 MuMu 后可能再次出现桌面弹窗。';
+    $('.btn-solid', dialog).textContent = remove ? '确认移除' : '确认撤销拦截';
+    dialog.returnValue = '';
+    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+    dialog.showModal();
+    await closed;
+    if (dialog.returnValue !== 'confirm') return;
+    $('span', btn).textContent = remove ? '正在移除…' : '正在恢复…';
+    const result = await bridge.mumu_ads_apply(remove ? 'block' : 'restore');
+    state = result.state || state;
+    toast(result.message, result.ok ? 'ok' : 'warn', 6000);
+  } catch (e) {
+    toast('MuMu 弹窗操作失败，请重新检查状态', 'err', 5000);
+  } finally {
+    if (state) renderMumuAds(state);
+    btn.disabled = false;
+    if (document.activeElement === document.body) btn.focus();
+  }
+}
 
 async function openUrl(url) {
   const n = nativeApi();
@@ -7486,6 +7536,7 @@ function bindGlobal() {
   const garForm = $('.gar-form');
   if (garForm) garForm.addEventListener('change', collectGarOpts);
   $('#btn-add-account').addEventListener('click', openAddAccount);
+  $('#btn-mumu-ads').addEventListener('click', manageMumuAds);
   $('#btn-import-maa').addEventListener('click', importFromMaa);
   $('#btn-settings').addEventListener('click', openSettings);
   $('#maa-state').addEventListener('click', async () => {
