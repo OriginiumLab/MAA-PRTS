@@ -60,12 +60,11 @@ def status() -> str:
         return 'error'
 
 
-def _run(action: str) -> int:
+def _start_info(action: str):
     # pywebview 的 Windows 后端已加载 pythonnet。只提权系统 PowerShell，
     # 从包内读完固定脚本再请求 UAC，不经 cmd，也不传入账号、安装目录等数据。
     from System import Environment
-    from System.ComponentModel import Win32Exception
-    from System.Diagnostics import Process, ProcessStartInfo, ProcessWindowStyle
+    from System.Diagnostics import ProcessStartInfo, ProcessWindowStyle
 
     script = Path(__file__).with_suffix('.ps1').read_text(encoding='utf-8-sig')
     info = ProcessStartInfo()
@@ -76,6 +75,14 @@ def _run(action: str) -> int:
     info.UseShellExecute = True
     info.Verb = 'runas'
     info.WindowStyle = ProcessWindowStyle.Hidden
+    return info
+
+
+def _run(action: str) -> int:
+    from System.ComponentModel import Win32Exception
+    from System.Diagnostics import Process
+
+    info = _start_info(action)
     try:
         process = Process.Start(info)
     except Win32Exception as e:
@@ -122,6 +129,9 @@ def apply(action: str) -> dict:
             msg = errors.get(code, '未能确认操作成功，请检查系统权限和安全软件提示后重试')
             return {'ok': False, 'state': state, 'message': msg}
         return {'ok': True, 'state': state, 'message': msg}
+    except FileNotFoundError as e:
+        applog.log('缺少 MuMu 弹窗脚本：%s' % e)
+        return {'ok': False, 'message': '缺少 MuMu 弹窗脚本，请重新解压完整的 MAA-PRTS 发布包'}
     except Exception as e:
         applog.log('MuMu 弹窗操作失败：%s' % e)
         return {'ok': False, 'state': status(), 'message': '操作失败，请检查 Windows PowerShell 和管理员权限'}

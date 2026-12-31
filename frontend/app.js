@@ -2790,7 +2790,7 @@ async function manageMumuAds() {
     const dialog = $('#mumu-ads-dialog');
     $('#mumu-ads-title').textContent = $('span', btn).textContent;
     $('#mumu-ads-detail').textContent = remove
-      ? '仅拦截 Windows 桌面右下角的弹窗，不影响模拟器内和开屏广告。将结束广告进程，通过注册表阻止它再次启动，并尝试添加出站防火墙规则。可随时在这里恢复。'
+      ? '只拦截桌面右下角的弹窗，不影响模拟器内和开屏广告。将结束广告进程，通过注册表阻止它重启，并尝试添加出站防火墙规则。可随时恢复。'
       : '将撤销 MAA-PRTS 添加的注册表和防火墙规则，保留其他工具的设置。重新启动 MuMu 后可能再次出现桌面弹窗。';
     $('.btn-solid', dialog).textContent = remove ? '确认移除' : '确认撤销拦截';
     dialog.returnValue = '';

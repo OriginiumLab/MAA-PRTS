@@ -159,7 +159,7 @@ MAA-PRTS/
 这项设置对本机所有用户生效，只处理桌面弹窗，模拟器内和启动画面的广告不受影响。
 如需撤销，在同一位置点击「恢复 MuMu 弹窗广告」。删除本程序前如需恢复，请先完成这一步。
 
-脚本只针对 `MuMuNxService.exe` 和旧版 `MuMuPlayerService.exe`，通过注册表的
+[脚本](backend/core/mumu_ads.ps1)只针对 `MuMuNxService.exe` 和旧版 `MuMuPlayerService.exe`，通过注册表的
 `Image File Execution Options` 禁止它们启动，结束已有的广告进程，并尝试为找到的
 广告服务程序添加出站防火墙规则。仅本次操作的 PowerShell 子进程需要管理员权限。
 恢复时只清理 MAA-PRTS 添加的规则，保留其他工具的设置。

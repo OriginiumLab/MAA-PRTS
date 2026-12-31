@@ -11858,6 +11858,16 @@ def check_mumu_ads():
             if code == 11:
                 assert '重启' in result['message']
 
+    if os.name == 'nt':
+        # 窗口里 pythonnet 由 pywebview 加载；这里只构造启动参数，不启动提权进程。
+        import clr  # noqa: F401
+        from System import Environment
+        info = ads._start_info('block')
+        assert info.Verb == 'runas' and info.UseShellExecute
+        assert Path(info.FileName) == Path(Environment.SystemDirectory) / 'WindowsPowerShell/v1.0/powershell.exe'
+        assert info.Arguments.startswith('-NoProfile -NonInteractive -Command ')
+        assert 'Invoke-AdRules' in info.Arguments and info.Arguments.endswith('} block"')
+
     # 只加载函数定义，注册表、进程和防火墙均用内存替身，绝不提权。
     ps = 'powershell.exe' if os.name == 'nt' else shutil.which('pwsh')
     if ps:

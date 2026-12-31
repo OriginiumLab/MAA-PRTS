@@ -15,11 +15,13 @@ $owner = 'MAA-PRTS.MuMuAds'
 class FakeKey {
     [hashtable] $values = @{}
     [string] $ignoreWrite
+    [string] $otherDebugger
     [bool] $ignoreDelete
     [object] GetValue([string]$name) { return $this.values[$name] }
     [string] GetValueKind([string]$name) { return 'String' }
     [void] SetValue([string]$name, [object]$value) {
         if ($name -ne $this.ignoreWrite) { $this.values[$name] = $value }
+        if ($this.otherDebugger) { $this.values.Debugger = $this.otherDebugger }
     }
     [void] DeleteValue([string]$name) {
         if (!$this.ignoreDelete) { $this.values.Remove($name) }
@@ -38,15 +40,19 @@ function New-NetFirewallRule($Name, $Group, $DisplayName, $Program, $Direction, 
     if ($failFirst -and $Program -like '*MuMuNxService.exe') { throw 'denied' }
     $script:rules[$Name] = @{ Name = $Name; Group = $Group; Program = $Program }
 }
-function Remove-NetFirewallRule {
-    process { if (!$locked) { $script:rules.Remove($_.Name) } }
+function Remove-NetFirewallRule($InputObject) {
+    if (!$locked) { $script:rules.Remove($InputObject.Name) }
 }
 
 $keys = @([FakeKey]::new(), [FakeKey]::new())
 $first, $second = $keys
 $first.values['Keep'] = 'test'
 $stops = 0
-$rules = @{ foreign = @{ Name = "$owner.foreign"; Group = 'other' } }
+$rules = @{ foreign = @{ Name = "$owner.foreign.$([guid]::NewGuid())"; Group = $owner } }
+Assert-True (!(Get-OwnFirewallRules)) 'similar rule name'
+$rules.foreign.Name = "$owner.$([guid]::NewGuid())"
+$rules.foreign.Group = 'other'
+Assert-True (!(Get-OwnFirewallRules)) 'foreign group'
 foreach ($value in $owner, 'Debugger') {
     $second.ignoreWrite = $value
     $failed = $false
@@ -59,6 +65,13 @@ $second.values.Debugger = 'other'
 $failed = $false
 try { $null = Invoke-AdRules block $keys } catch { $failed = $true }
 Assert-True ($failed -and $second.values.Debugger -eq 'other' -and $first.values.Count -eq 1) 'foreign debugger'
+$second.values.Clear()
+
+$second.otherDebugger = $stub
+$failed = $false
+try { $null = Invoke-AdRules block $keys } catch { $failed = $true }
+Assert-True ($failed -and (Test-Blocked $second) -and !(Test-Managed $second)) 'lost concurrent rule'
+$second.otherDebugger = ''
 $second.values.Clear()
 
 Assert-True ((Invoke-AdRules block $keys) -eq 0) 'block failed'

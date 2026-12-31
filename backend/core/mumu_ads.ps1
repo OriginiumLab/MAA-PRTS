@@ -58,8 +58,12 @@ function Add-StartRules($keys) {
             }
             $key.SetValue($owner, 1)
             if (!(Test-Managed $key)) { throw 'Missing marker' }
+            if ($null -ne $key.GetValue('Debugger')) {
+                # A different tool changed it between the two writes. It is not ours to undo.
+                $key.DeleteValue($owner)
+                throw 'Debugger changed'
+            }
             $added += $key
-            if ($null -ne $key.GetValue('Debugger')) { throw 'Debugger changed' }
             $key.SetValue('Debugger', $stub)
         }
         foreach ($key in $keys) {
@@ -102,8 +106,9 @@ function Find-ServiceFiles {
 }
 
 function Get-OwnFirewallRules {
+    $pattern = '^' + [regex]::Escape($owner) + '\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$'
     Get-NetFirewallRule -PolicyStore PersistentStore -Name "$owner.*" |
-        Where-Object { $_.Group -eq $owner }
+        Where-Object { $_.Group -eq $owner -and $_.Name -match $pattern }
 }
 
 function Add-FirewallRules($keys) {
@@ -143,7 +148,9 @@ function Invoke-AdRules($Action, $keys) {
     if ($Action -eq 'restore') {
         if ($keys | Where-Object { (Test-Managed $_) -and $_.GetValue($owner) -eq 2 }) {
             try {
-                @(Get-OwnFirewallRules) | Remove-NetFirewallRule
+                foreach ($rule in @(Get-OwnFirewallRules)) {
+                    Remove-NetFirewallRule -InputObject $rule
+                }
                 if (Get-OwnFirewallRules) { return 21 }
             } catch { return 21 }
         }
