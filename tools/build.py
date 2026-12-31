@@ -6,7 +6,7 @@
 产物：build/MAA-PRTS/MAA-PRTS.exe（整个文件夹即发布包，拷走即用）
 构建只写 build/ 一个目录；中间产物放 build/work/，成功后自动删掉。
 
-打包只带只读资源（frontend / resources）。用户数据永远写在 exe 同目录的
+随包带上只读资源、导航模板和 MuMu 弹窗脚本。用户数据永远写在 exe 同目录的
 config/（含加密 token 与账号练度），不会被打进包里；程序任何模式下都不向上
 找目录。PyInstaller 先在 work/dist/ 出全新包，再同名文件覆盖合并进
 build/MAA-PRTS/，原地运行产生的 config/、debug/ 等一律不动（不属于本次
@@ -256,6 +256,8 @@ def build():
         # 打包版一进老故事集就报「没有卡片模板」。
         '--add-data', os.path.join(HERE, 'backend', 'core', 'navtpl')
         + ';backend/core/navtpl',
+        # 与 core.mumu_ads 的 __file__ 同目录，随程序更新。
+        '--add-data', os.path.join(HERE, 'backend', 'core', 'mumu_ads.ps1') + ';core',
         '--collect-submodules', 'webview',
         '--paths', os.path.join(HERE, 'backend'),
         os.path.join('backend', 'main.py'),

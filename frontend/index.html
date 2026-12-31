@@ -50,6 +50,14 @@
       添加账号
     </button>
 
+    <button class="mumu-ads" id="btn-mumu-ads" hidden aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3 4.5 6v5c0 4.8 3.2 8.1 7.5 10 4.3-1.9 7.5-5.2 7.5-10V6z"/>
+        <path d="M8.8 12h6.4"/>
+      </svg>
+      <span>移除 MuMu 弹窗广告</span>
+    </button>
+
     <div class="side-foot">
       <div class="maa-state" id="maa-state">
         <span class="dot"></span>
@@ -65,6 +73,18 @@
       </button>
     </div>
   </aside>
+
+  <dialog class="modal mumu-ads-dialog" id="mumu-ads-dialog" aria-labelledby="mumu-ads-title" aria-describedby="mumu-ads-detail mumu-ads-scope">
+    <form method="dialog">
+      <h3 id="mumu-ads-title"></h3>
+      <p id="mumu-ads-detail"></p>
+      <p id="mumu-ads-scope">需要 Windows 管理员授权，设置对本机所有用户生效。</p>
+      <div class="modal-foot">
+        <button class="btn-plain" value="cancel" autofocus>取消</button>
+        <button class="btn-solid" value="confirm"></button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- ================= 主区 ================= -->
   <main class="main">

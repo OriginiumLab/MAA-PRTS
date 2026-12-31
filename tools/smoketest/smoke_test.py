@@ -9012,6 +9012,24 @@ def check_mirror_source(tmp):
          appupdate._cache[0], mirror.KEY_PATH) = keep
 
 
+def _during_ur(check, tmp):
+    """这四组断言都以 2026-12-16 的活动表为样本，不能跟着 CI 当天过期。
+
+    只为 active() 缺省的日期提供场景时间，显式指定的日期仍按原样检查。
+    """
+    from datetime import date
+    from unittest.mock import patch
+    from core import eventnav
+
+    active = eventnav.active
+
+    def active_at_ur(today=None):
+        return active(today or date(2026, 12, 16))
+
+    with patch.object(eventnav, 'active', active_at_ur):
+        check(tmp)
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -9071,14 +9089,14 @@ def main():
         r.check('B41 每关只打要打的档（默认突袭/@后缀逐关/不再垫普通）', lambda: check_raid_order(tmp))
         r.check('B42 工具调用断链自愈 + 点名作业真的生效', lambda: check_agent_tool_chain(tmp))
         r.check('B43 逐关战报 + 失败换作业重挂 + 分段扫图', lambda: check_battle_retry(tmp))
-        r.check('B44 当期活动导航（有效期/指代/模板/点结算页/名单核对）', lambda: check_event_nav(tmp))
+        r.check('B44 当期活动导航（有效期/指代/模板/点结算页/名单核对）', lambda: _during_ur(check_event_nav, tmp))
         r.check('B45 资源包缺分区（EX/S 推断/默认不补前置/突袭不降级）', lambda: check_stage_infer(tmp))
-        r.check('B46 牛杂小工具（小游戏/活动商店/黑名单位置/卡教程提示）', lambda: check_maa_tool(tmp))
+        r.check('B46 牛杂小工具（小游戏/活动商店/黑名单位置/卡教程提示）', lambda: _during_ur(check_maa_tool, tmp))
         r.check('B47 卫戍协议（核心检测/版本目录扫描/状态兜底/MAA 连接默认值/选项清洗/核心补丁）', lambda: check_garrison(tmp))
         r.check('B48 干员替换（塞1←黍1：匹配/写入/干员组/不触发边界）', check_copilot_substitution)
         r.check('B49 定时任务（清洗/下次运行/链式串接/参数解析）', lambda: check_scheduler(tmp))
         r.check('B50 切号名绑定（配置文件优先/手填优先/助手存尾号）', lambda: check_account_bind(tmp))
-        r.check('B51 复刻活动 OS + TL 收尾（只留商店/复刻标记/最新活动指向 OS）', lambda: check_event_os(tmp))
+        r.check('B51 复刻活动 OS + TL 收尾（只留商店/复刻标记/最新活动指向 OS）', lambda: _during_ur(check_event_os, tmp))
         r.check('B52 多 MAA 多模拟器编排 + 领奖 skill + 默认用当前账号',
                 lambda: check_multi_emu_batch(tmp))
         r.check('B53 多开三处硬伤（分区直点/地址传到 MaaCore/严格不换设备/日志落盘）',
@@ -9176,7 +9194,8 @@ def main():
         r.check('B99 任务链路图：节点幂等 / 逐关染色 / 失败收尾',
                 lambda: check_task_steps(tmp))
         r.check('B100 未许之地复刻导航（UR 模板/分区/商店奖励 + DS 结束态收尾）',
-                lambda: check_event_ur(tmp))
+                lambda: _during_ur(check_event_ur, tmp))
+        r.check('B101 MuMu 桌面弹窗（授权 / 规则归属 / 回滚与恢复）', check_mumu_ads)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -11785,6 +11804,76 @@ def check_event_ur(tmp):
     assert acts[0].get('count') == 17, ('UR 关数', acts[0])
     assert not any(r.get('reprint') and r.get('prefix') != 'UR' for r in acts[:3]), \
         '复刻标记只给当下这一期（UR），否则会顶占快捷栏'
+
+
+def check_mumu_ads():
+    """B101 MuMu 桌面弹窗：只读状态、操作方向、提权结果和脚本回滚。"""
+    from pathlib import Path
+    from unittest.mock import patch
+    from core import mumu_ads as ads
+
+    assert ads._SERVICES == ('MuMuNxService.exe', 'MuMuPlayerService.exe')
+    script = Path(ads.__file__).with_suffix('.ps1')
+    src = script.read_text(encoding='utf-8')
+    assert ads._IFEO in src and ads._OWNER in src
+    assert "$services = @('MuMuNxService', 'MuMuPlayerService')" in src
+    with patch.object(ads, '_supported', return_value=False), patch.object(ads, '_run') as run:
+        assert ads.status() == 'unsupported'
+        assert not ads.apply('block')['ok']
+        run.assert_not_called()
+
+    clear = (False, False, False)
+    blocked = (True, True, False)
+    external = (False, True, False)
+    with patch.object(ads, '_supported', return_value=True), patch.object(ads, '_rule') as read:
+        for pair, state in [([clear, clear], 'clear'), ([external, external], 'external'),
+                            ([blocked, external], 'blocked'), ([blocked, clear], 'partial'),
+                            ([(False, False, True), clear], 'conflict'),
+                            ([(True, False, True), clear], 'partial')]:
+            read.side_effect = pair
+            assert ads.status() == state, state
+        read.side_effect = PermissionError('denied')
+        assert ads.status() == 'error'
+
+    with patch.object(ads, 'status') as status, patch.object(ads, '_run') as run:
+        try:
+            ads.apply('block & echo invalid')
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('非白名单操作必须拒绝')
+        status.return_value = 'blocked'
+        assert not ads.apply('block')['ok']  # 已被另一窗口移除，不能反向恢复
+        with ads._lock:
+            assert not ads.apply('restore')['ok']
+        run.assert_not_called()
+        for action, before, code, after, ok in [
+                ('block', 'clear', -1, 'clear', False), ('block', 'clear', 0, 'partial', False),
+                ('block', 'clear', 10, 'blocked', True), ('block', 'clear', 11, 'blocked', True),
+                ('restore', 'blocked', 21, 'blocked', False), ('restore', 'partial', 0, 'clear', True)]:
+            status.side_effect = [before, after]
+            run.return_value = code
+            result = ads.apply(action)
+            assert result['ok'] == ok and result['state'] == after, result
+            if code == 11:
+                assert '重启' in result['message']
+
+    if os.name == 'nt':
+        # 窗口里 pythonnet 由 pywebview 加载；这里只构造启动参数，不启动提权进程。
+        import clr  # noqa: F401
+        from System import Environment
+        info = ads._start_info('block')
+        assert info.Verb == 'runas' and info.UseShellExecute
+        assert Path(info.FileName) == Path(Environment.SystemDirectory) / 'WindowsPowerShell/v1.0/powershell.exe'
+        assert info.Arguments.startswith('-NoProfile -NonInteractive -Command ')
+        assert 'Invoke-AdRules' in info.Arguments and info.Arguments.endswith('} block"')
+
+    # 只加载函数定义，注册表、进程和防火墙均用内存替身，绝不提权。
+    ps = 'powershell.exe' if os.name == 'nt' else shutil.which('pwsh')
+    if ps:
+        test = Path(__file__).with_name('mumu_ads_test.ps1').read_text(encoding='utf-8')
+        subprocess.run([ps, '-NoProfile', '-NonInteractive', '-Command', test],
+                       cwd=REPO, check=True, timeout=30)
 
 
 if __name__ == '__main__':

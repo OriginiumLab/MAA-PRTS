@@ -1226,3 +1226,9 @@ B81 里真实调用 `run_plan` 的那一步现在把 `envcheck.ensure` 打成放
   `DS_card.png`（终端页 ATTENTION 第一格「作战已结束」卡片），`map` 换
   `DS_logo.png`（活动主页左下角 logo）；`run(None, 'DS-1')` 直接报结束。
 - **前端接线**：`CHAT_STARTERS` 与空态标题/`placeholder` 换成 UR，DS 文案清干净。
+
+### B101 MuMu 桌面弹窗
+
+检查桌面窗口的操作方向、重复调用、取消授权和写入后复查。Windows 上用系统
+PowerShell 解析随包脚本，加载函数并在内存中模拟注册表、进程和防火墙。覆盖静默写入失败、
+其他工具的规则、防火墙不可用、部分移除失败和再次恢复。测试不提权，不修改真实系统设置。
